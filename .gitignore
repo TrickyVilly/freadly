@@ -1,0 +1,15 @@
+# Зависимости и артефакты сборки (создаются заново)
+node_modules/
+www/
+android/
+dist/
+
+# Python
+__pycache__/
+*.pyc
+
+# Локальные файлы
+local.properties
+*.log
+.DS_Store
+Thumbs.db

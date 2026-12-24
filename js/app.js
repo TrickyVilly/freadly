@@ -3,6 +3,7 @@
 import { loadSettings, applyAppearance } from './settings.js';
 import { mountLibrary } from './library.js';
 import { mountReader } from './reader.js';
+import { isNativeApp } from './platform.js';
 
 const app = document.getElementById('app');
 const settings = loadSettings();
@@ -76,6 +77,7 @@ async function route() {
 }
 
 function registerServiceWorker() {
+  if (isNativeApp()) return; // в Android-приложении файлы уже внутри APK, сеть не нужна
   if (!('serviceWorker' in navigator)) return;
   const secure = location.protocol === 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (!secure) return; // service worker работает только на HTTPS или localhost

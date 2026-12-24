@@ -1,0 +1,11 @@
+{
+  "appId": "ru.stranica.reader",
+  "appName": "Страница",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#f3eee4"
+  }
+}

@@ -2,7 +2,11 @@
 
 import { listBooks, listStates, deleteBook } from './db.js';
 import { importFiles, importSample } from './importer.js';
-import { icon, esc, toast, showBusy, confirmDialog, plural } from './ui.js';
+import { icon, esc, toast, showBusy, confirmDialog, openSheet, plural } from './ui.js';
+import {
+  collectNotesBackup, saveNotesBackup, notesBackupFileName, importNotesFromFile,
+} from './backup.js';
+import { isNativeApp } from './platform.js';
 
 const PALETTES = 6;
 
@@ -48,6 +52,114 @@ function coverPlaceholder(book) {
   return `<span class="cover-gen gen-${gen}"><span class="gen-in"><span class="gen-title">${esc(book.title)}</span><span class="gen-author">${esc(authorLine(book))}</span></span></span>`;
 }
 
+/* ---------- Импорт заметок: итоги ---------- */
+
+function importRow(label, value, mod = '') {
+  const row = document.createElement('div');
+  row.className = 'import-row' + (mod ? ' ' + mod : '');
+  const l = document.createElement('span');
+  l.textContent = label;
+  const v = document.createElement('b');
+  v.textContent = String(value);
+  row.append(l, v);
+  return row;
+}
+
+function openImportResultSheet(r, theme) {
+  const added = r.highlightsAdded + r.bookmarksAdded;
+  const existed = r.highlightsExisting + r.bookmarksExisting;
+  const mismatched = r.highlightsMismatch + r.bookmarksMismatch;
+  const body = document.createElement('div');
+  body.className = 'import-result';
+
+  const lead = document.createElement('p');
+  lead.className = 'backup-lead';
+  if (added && r.missing.length) {
+    lead.textContent = 'Записи из файла добавлены для найденных книг. Для части книг записей в библиотеке нет — они перечислены ниже.';
+  } else if (added) {
+    lead.textContent = 'Записи из файла добавлены в библиотеку.';
+  } else if (r.missing.length) {
+    lead.textContent = 'В библиотеке нет книг, к которым относятся эти заметки и закладки.';
+  } else if (existed && mismatched) {
+    lead.textContent = 'Новых записей нет: часть уже есть в библиотеке, часть не подошла к тексту книги.';
+  } else if (existed) {
+    lead.textContent = 'Все записи из файла уже есть в библиотеке — добавлять нечего.';
+  } else {
+    lead.textContent = 'Подходящих записей для импорта не нашлось.';
+  }
+  body.append(lead);
+
+  const rows = [];
+  if (r.highlightsAdded) rows.push(importRow('Добавлено заметок и выделений', r.highlightsAdded, 'import-row--good'));
+  if (r.bookmarksAdded) rows.push(importRow('Добавлено закладок', r.bookmarksAdded, 'import-row--good'));
+  if (r.highlightsAdded && r.notesAdded && r.notesAdded !== r.highlightsAdded) {
+    rows.push(importRow('В том числе с комментарием', r.notesAdded, 'import-row--muted'));
+  }
+  if (r.highlightsExisting) rows.push(importRow('Уже были: заметки и выделения', r.highlightsExisting, 'import-row--muted'));
+  if (r.bookmarksExisting) rows.push(importRow('Уже были: закладки', r.bookmarksExisting, 'import-row--muted'));
+  if (r.highlightsMismatch) rows.push(importRow('Не подошли к тексту: заметки и выделения', r.highlightsMismatch, 'import-row--muted'));
+  if (r.bookmarksMismatch) rows.push(importRow('Не подошли к тексту: закладки', r.bookmarksMismatch, 'import-row--muted'));
+  if (r.invalidItems) rows.push(importRow('Повреждённых записей в файле', r.invalidItems, 'import-row--muted'));
+  if (rows.length) {
+    const box = document.createElement('div');
+    box.className = 'import-rows';
+    box.append(...rows);
+    body.append(box);
+  }
+
+  if (r.highlightsMismatch || r.bookmarksMismatch) {
+    const note = document.createElement('p');
+    note.className = 'import-note';
+    const what = r.highlightsMismatch && r.bookmarksMismatch
+      ? 'Заметки, выделения и закладки'
+      : r.highlightsMismatch ? 'Заметки и выделения' : 'Закладки';
+    note.textContent = `${what} не подошли к тексту найденной книги — скорее всего, это другое издание. Остальные записи импортированы.`;
+    body.append(note);
+  }
+
+  if (r.missing.length) {
+    const box = document.createElement('div');
+    box.className = 'import-missing';
+    const head = document.createElement('b');
+    head.textContent = 'Книги, которых нет в библиотеке';
+    const ul = document.createElement('ul');
+    for (const m of r.missing) {
+      const li = document.createElement('li');
+      const name = m.title + (m.authors.length ? ` — ${m.authors.join(', ')}` : '');
+      li.append(document.createTextNode(name));
+      const sub = document.createElement('small');
+      sub.textContent = `заметок и выделений: ${m.highlights} · закладок: ${m.bookmarks}`;
+      li.append(sub);
+      ul.append(li);
+    }
+    box.append(head, ul);
+    if (r.missingTruncated) {
+      const more = document.createElement('p');
+      more.textContent = `И ещё ${r.missingTruncated - r.missing.length}…`;
+      box.append(more);
+    }
+    const hint = document.createElement('p');
+    hint.textContent = 'Добавьте эти книги (те же файлы FB2) и импортируйте файл заметок ещё раз.';
+    box.append(hint);
+    body.append(box);
+  }
+
+  const actions = document.createElement('div');
+  actions.className = 'import-actions';
+  const done = document.createElement('button');
+  done.type = 'button';
+  done.className = 'btn btn-primary';
+  done.innerHTML = `${icon('check')}<span>Готово</span>`;
+  actions.append(done);
+  body.append(actions);
+
+  const title = added ? 'Импорт завершён' : (r.missing.length ? 'Книги не найдены' : 'Новых записей нет');
+  const handle = openSheet({ title, theme, body, labelledBy: 'sheetTitleImport' });
+  done.addEventListener('click', () => handle.close('done'));
+}
+
+/* ---------- Экспорт и импорт заметок ---------- */
+
 export async function mountLibrary(app, settings) {
   const root = document.createElement('div');
   root.className = 'app';
@@ -66,10 +178,12 @@ export async function mountLibrary(app, settings) {
           ${icon('search')}
           <input id="libSearch" type="search" placeholder="Поиск по названию или автору" autocomplete="off" enterkeyhint="search" aria-label="Поиск по библиотеке">
         </label>
+        <button type="button" class="icon-btn lib-notes-btn" id="libNotes" aria-label="Заметки и закладки: экспорт и импорт" title="Заметки и закладки">${icon('exchange')}</button>
       </div>
       <div id="shelfArea"></div>
     </main>
-    <input type="file" id="fileInput" hidden multiple accept=".fb2,.zip,.xml,text/xml,application/xml,application/x-fictionbook+xml,application/zip,application/octet-stream">`;
+    <input type="file" id="fileInput" hidden multiple accept=".fb2,.zip,.xml,text/xml,application/xml,application/x-fictionbook+xml,application/zip,application/octet-stream">
+    <input type="file" id="notesInput" hidden accept=".json,application/json">`;
   app.replaceChildren(root);
 
   const $ = (sel) => root.querySelector(sel);
@@ -78,12 +192,21 @@ export async function mountLibrary(app, settings) {
   const areaEl = $('#shelfArea');
   const searchEl = $('#libSearch');
   const fileInput = $('#fileInput');
+  const notesInput = $('#notesInput');
+  if (isNativeApp()) {
+    // В Android WebView фильтр по MIME-типам может скрыть .fb2 и .json в системном проводнике.
+    fileInput.accept = '*/*';
+    notesInput.accept = '*/*';
+  } else {
+    notesInput.accept = '.json,application/json';
+  }
 
   let books = [];
   let states = new Map();
   const coverUrls = new Map();
   let filter = '';
   let importing = false;
+  let notesBusy = false;
   let destroyed = false;
   let veilEl = null;
   let dragDepth = 0;
@@ -262,6 +385,106 @@ export async function mountLibrary(app, settings) {
     toast('Книга удалена', { iconName: 'trash' });
   }
 
+  /* ---------- Заметки и закладки: экспорт и импорт ---------- */
+
+  async function openNotesSheet() {
+    if (notesBusy) return;
+    let backup;
+    try {
+      backup = await collectNotesBackup();
+    } catch (err) {
+      console.error(err);
+      toast('Не удалось прочитать заметки', { iconName: 'alert' });
+      return;
+    }
+    if (destroyed) return;
+
+    const { stats } = backup;
+    const total = stats.highlights + stats.bookmarks;
+    const native = isNativeApp();
+    const body = document.createElement('div');
+    body.className = 'backup-panel';
+    body.innerHTML = `
+      <p class="backup-lead">Заметки, выделения и закладки можно сохранить в один файл и перенести в «Страницу» на другом устройстве. Книги в файл не входят — их добавляют отдельно.</p>
+      <div class="backup-stats">
+        <div class="backup-stat"><span>Заметки и выделения</span><b>${stats.highlights}</b></div>
+        <div class="backup-stat"><span>Закладки</span><b>${stats.bookmarks}</b></div>
+      </div>
+      <div class="backup-actions">
+        <button type="button" class="btn btn-primary" data-backup="export"${total ? '' : ' disabled'}>${icon('download')}<span>Экспортировать в файл</span></button>
+        <button type="button" class="btn btn-secondary" data-backup="import">${icon('upload')}<span>Импортировать из файла</span></button>
+      </div>
+      <p class="backup-hint">${total
+        ? 'При импорте записи добавляются к уже существующим, совпадения не дублируются.'
+        : 'Экспортировать пока нечего: выделите текст в книге или поставьте закладку.'}</p>
+      ${native ? '<p class="backup-hint">На телефоне откроется меню «Поделиться» — сохраните файл в «Файлы», на Диск или отправьте себе.</p>' : ''}`;
+    const sheet = openSheet({
+      title: 'Заметки и закладки', theme: settings.theme, body, labelledBy: 'sheetTitleBackup',
+    });
+    body.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-backup]');
+      if (!btn || btn.disabled) return;
+      if (btn.dataset.backup === 'export') { doExportNotes(btn); return; }
+      if (notesBusy) return;
+      sheet.close('import');
+      notesInput.click();
+    });
+  }
+
+  async function doExportNotes(btn) {
+    if (notesBusy) return;
+    notesBusy = true;
+    if (btn) btn.disabled = true;
+    const hide = showBusy('Готовлю файл…');
+    try {
+      const backup = await collectNotesBackup();
+      if (!backup.stats.highlights && !backup.stats.bookmarks) {
+        toast('Пока нечего экспортировать', { iconName: 'info' });
+        return;
+      }
+      const fileName = notesBackupFileName();
+      const res = await saveNotesBackup(fileName, backup.data);
+      if (res.canceled) {
+        toast('Экспорт отменён', { iconName: 'info', duration: 2000 });
+      } else if (res.mode === 'native') {
+        toast('Готово', { iconName: 'check', duration: 1700 });
+      } else {
+        toast('Файл заметок сохранён в «Загрузки»', { iconName: 'check', duration: 3000 });
+      }
+    } catch (err) {
+      console.error('Экспорт заметок:', err);
+      const msg = err && err.message && /модул/i.test(err.message)
+        ? 'Экспорт в файл недоступен в этой сборке приложения.'
+        : 'Не удалось сохранить файл заметок';
+      toast(msg, { iconName: 'alert', duration: 3600 });
+    } finally {
+      hide();
+      notesBusy = false;
+      if (btn && btn.isConnected) btn.disabled = false;
+    }
+  }
+
+  async function doImportNotesFile(file) {
+    if (!file || notesBusy) return;
+    notesBusy = true;
+    const hide = showBusy('Импортирую заметки…');
+    let result;
+    try {
+      result = await importNotesFromFile(file);
+    } catch (err) {
+      console.warn('Импорт заметок:', err);
+      toast(err && err.message ? err.message : 'Не удалось прочитать файл заметок', { iconName: 'alert', duration: 4400 });
+      return;
+    } finally {
+      hide();
+      notesBusy = false;
+    }
+    if (destroyed) return;
+    await reload();
+    if (destroyed) return;
+    openImportResultSheet(result, settings.theme);
+  }
+
   /* ---------- События ---------- */
 
   root.addEventListener('click', (e) => {
@@ -274,6 +497,7 @@ export async function mountLibrary(app, settings) {
       return;
     }
     if (e.target.closest('#libAdd')) { fileInput.click(); return; }
+    if (e.target.closest('#libNotes')) { openNotesSheet(); return; }
     const del = e.target.closest('.book-del');
     if (del) {
       const card = del.closest('.book-card');
@@ -296,6 +520,12 @@ export async function mountLibrary(app, settings) {
     const files = Array.from(fileInput.files || []);
     fileInput.value = '';
     await doImport(files);
+  });
+
+  notesInput.addEventListener('change', async () => {
+    const file = notesInput.files && notesInput.files[0];
+    notesInput.value = '';
+    if (file) await doImportNotesFile(file);
   });
 
   /* ---------- Перетаскивание файлов ---------- */

@@ -1,0 +1,23 @@
+{
+  "name": "stranica",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Страница — читалка FB2: PWA и Android-приложение на Capacitor",
+  "scripts": {
+    "sync:www": "python tools/sync_www.py",
+    "build:native": "node tools/build_native.mjs",
+    "android:sync": "python tools/sync_www.py && node tools/build_native.mjs && cap sync android",
+    "android:prepare": "python tools/prepare_android.py",
+    "android:apk": "cd android && gradlew.bat assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.2.1",
+    "@capacitor/core": "9.2.1",
+    "@capacitor/filesystem": "9.0.0",
+    "@capacitor/share": "9.0.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.1",
+    "esbuild": "0.28.2"
+  }
+}

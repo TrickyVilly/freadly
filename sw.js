@@ -1,6 +1,6 @@
 /* Service worker: офлайн-режим.
    Стратегия network-first: в сети всегда свежая версия, без сети — из кэша. */
-const VERSION = 'stranica-v1';
+const VERSION = 'stranica-v2';
 const SHELL = [
   './',
   './index.html',
@@ -16,6 +16,8 @@ const SHELL = [
   './js/library.js',
   './js/reader.js',
   './js/highlights.js',
+  './js/backup.js',
+  './js/platform.js',
   './assets/sample.fb2',
   './icons/icon-192.png',
   './icons/icon-512.png',

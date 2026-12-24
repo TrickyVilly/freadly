@@ -127,11 +127,12 @@ def ribbon_alpha(x, y, scale=1.0, cx=0.5, cy=0.545):
     return 0.0
 
 
-def render_icon(size, maskable=False, glyph_scale=1.0, glyph_cy=0.545):
+def render_icon_rgba(size, maskable=False, glyph_scale=1.0, glyph_cy=0.545, round_mask=False):
+    """Рисует иконку и возвращает список RGBA-строк (по size байт на строку)."""
     ss = 3 if size <= 256 else 2
     n = size * ss
-    # для маскируемой иконки — фон на весь квадрат, глиф меньше
-    radius = 0.0 if maskable else 0.225
+    # для маскируемой иконки — фон на весь квадрат, глиф меньше; round_mask — круг
+    radius = 0.5 if round_mask else (0.0 if maskable else 0.225)
     data = bytearray(n * n * 4)
     if maskable:
         gscale = 0.72 * glyph_scale
@@ -200,7 +201,11 @@ def render_icon(size, maskable=False, glyph_scale=1.0, glyph_cy=0.545):
             k = ss * ss
             o = (y * size + x) * 4
             out[o] = r // k; out[o + 1] = g // k; out[o + 2] = b // k; out[o + 3] = a // k
-    rows = [out[y * size * 4:(y + 1) * size * 4] for y in range(size)]
+    return [bytes(out[y * size * 4:(y + 1) * size * 4]) for y in range(size)]
+
+
+def render_icon(size, maskable=False, glyph_scale=1.0, glyph_cy=0.545, round_mask=False):
+    rows = render_icon_rgba(size, maskable, glyph_scale, glyph_cy, round_mask)
     return png_bytes(size, size, rows)
 
 
