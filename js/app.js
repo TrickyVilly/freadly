@@ -61,7 +61,7 @@ async function route() {
     } else {
       applyAppearance(settings.theme);
       document.body.classList.remove('is-reader');
-      document.title = 'Страница — читалка FB2';
+      document.title = 'Freadly — читалка книг';
       const cleanup = await mountLibrary(app, settings);
       if (seq !== routeSeq) {
         try { if (typeof cleanup === 'function') cleanup(); } catch { /* ignore */ }

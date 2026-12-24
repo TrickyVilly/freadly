@@ -139,7 +139,7 @@ function openImportResultSheet(r, theme) {
       box.append(more);
     }
     const hint = document.createElement('p');
-    hint.textContent = 'Добавьте эти книги (те же файлы FB2) и импортируйте файл заметок ещё раз.';
+    hint.textContent = 'Добавьте эти книги (те же файлы FB2 или EPUB) и импортируйте файл заметок ещё раз.';
     box.append(hint);
     body.append(box);
   }
@@ -167,7 +167,7 @@ export async function mountLibrary(app, settings) {
     <main class="lib">
       <header class="lib-head">
         <div class="lib-title">
-          <p class="eyebrow">Страница · читалка FB2</p>
+          <p class="eyebrow">Freadly · читалка FB2 и EPUB</p>
           <h1>Библиотека</h1>
           <p class="lib-sub" id="libSub">Личная полка, которая всегда с вами</p>
         </div>
@@ -182,7 +182,7 @@ export async function mountLibrary(app, settings) {
       </div>
       <div id="shelfArea"></div>
     </main>
-    <input type="file" id="fileInput" hidden multiple accept=".fb2,.zip,.xml,text/xml,application/xml,application/x-fictionbook+xml,application/zip,application/octet-stream">
+    <input type="file" id="fileInput" hidden multiple accept=".fb2,.zip,.epub,.xml,text/xml,application/xml,application/x-fictionbook+xml,application/epub+zip,application/zip,application/octet-stream">
     <input type="file" id="notesInput" hidden accept=".json,application/json">`;
   app.replaceChildren(root);
 
@@ -249,9 +249,9 @@ export async function mountLibrary(app, settings) {
         <section class="empty">
           ${EMPTY_ART}
           <h2>Здесь пока пусто</h2>
-          <p>Добавьте книгу в формате FB2 — она сохранится на устройстве, и читать её можно будет даже без интернета.</p>
+          <p>Добавьте книгу в формате FB2 или EPUB — она сохранится на устройстве, и читать её можно будет даже без интернета.</p>
           <div class="empty-actions">
-            <button type="button" class="btn btn-primary" data-action="add">${icon('plus')}<span>Добавить FB2</span></button>
+            <button type="button" class="btn btn-primary" data-action="add">${icon('plus')}<span>Добавить книгу</span></button>
             <button type="button" class="btn btn-secondary" data-action="sample">${icon('bookOpen')}<span>Открыть пример книги</span></button>
           </div>
           <p class="empty-note">${icon('lock')}<span>Файлы никуда не отправляются и хранятся только у вас</span></p>
@@ -405,7 +405,7 @@ export async function mountLibrary(app, settings) {
     const body = document.createElement('div');
     body.className = 'backup-panel';
     body.innerHTML = `
-      <p class="backup-lead">Заметки, выделения и закладки можно сохранить в один файл и перенести в «Страницу» на другом устройстве. Книги в файл не входят — их добавляют отдельно.</p>
+      <p class="backup-lead">Заметки, выделения и закладки можно сохранить в один файл и перенести в «Freadly» на другом устройстве. Книги в файл не входят — их добавляют отдельно.</p>
       <div class="backup-stats">
         <div class="backup-stat"><span>Заметки и выделения</span><b>${stats.highlights}</b></div>
         <div class="backup-stat"><span>Закладки</span><b>${stats.bookmarks}</b></div>

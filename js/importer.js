@@ -1,6 +1,6 @@
-// Импорт книг FB2 в библиотеку (файлы, ZIP-архивы, демо-книга)
+// Импорт книг FB2 и EPUB в библиотеку (файлы, ZIP-архивы, демо-книга)
 
-import { readFb2 } from './fb2.js';
+import { readBook } from './book.js';
 import { listBooks, addBook, requestPersistence } from './db.js';
 import { uid } from './ui.js';
 
@@ -33,7 +33,7 @@ function friendlyError(err) {
 }
 
 async function addFromBuffer(buffer, fileName, existingHashes) {
-  const { parsed, source } = await readFb2(buffer, fileName);
+  const { parsed, source } = await readBook(buffer, fileName);
   const hash = await sha256(source.data);
   if (existingHashes.has(hash)) return { status: 'duplicate', name: fileName };
   const now = Date.now();
@@ -74,7 +74,7 @@ export async function importFiles(files, onProgress = null) {
     if (onProgress) onProgress(index, files.length, file.name);
     try {
       const buffer = await file.arrayBuffer();
-      const res = await addFromBuffer(buffer, file.name || 'book.fb2', existing);
+      const res = await addFromBuffer(buffer, file.name || 'book', existing);
       if (res.status === 'added') {
         result.added.push(res.book);
         existing.add(res.book.hash);

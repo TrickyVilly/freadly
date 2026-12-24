@@ -1,8 +1,8 @@
 {
   "name": "stranica",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "Страница — читалка FB2: PWA и Android-приложение на Capacitor",
+  "description": "Freadly — читалка FB2 и EPUB: PWA и Android-приложение на Capacitor",
   "scripts": {
     "sync:www": "python tools/sync_www.py",
     "build:native": "node tools/build_native.mjs",

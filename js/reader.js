@@ -1,7 +1,7 @@
 // Экран чтения: рендер книги, прогресс, закладки, заметки, настройки, выделение текста
 
 import { getBook, getBookFile, getState, saveState, updateBook } from './db.js';
-import { parseFb2 } from './fb2.js';
+import { parseBook } from './book.js';
 import {
   icon, esc, toast, openSheet, confirmDialog, closeAllOverlays, hasOverlay, formatDate, uid,
 } from './ui.js';
@@ -48,7 +48,7 @@ export async function mountReader(app, bookId, settings) {
   try {
     [book, bytes, stored] = await Promise.all([getBook(bookId), getBookFile(bookId), getState(bookId)]);
     if (!book || !bytes) throw new Error('Книга не найдена в библиотеке.');
-    parsed = parseFb2(bytes, book.fileName || book.title || '');
+    parsed = await parseBook(bytes, book.fileName || book.title || '');
   } catch (err) {
     console.error('Не удалось открыть книгу:', err);
     app.innerHTML = `
@@ -77,7 +77,8 @@ export async function mountReader(app, bookId, settings) {
   };
 
   const meta = parsed.meta;
-  const lang = /^[a-z]{2,3}(-[a-z0-9]+)?$/i.test(meta.lang || '') ? meta.lang : 'ru';
+  const rawLang = String(meta.lang || '').trim();
+  const lang = /^[a-z]{2,3}(-[a-z0-9]{1,8})*$/i.test(rawLang) ? rawLang : 'ru';
   const reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const scrollBehavior = reduceMotion ? 'auto' : 'smooth';
 
@@ -129,7 +130,7 @@ export async function mountReader(app, bookId, settings) {
   const titleS = readerEl.querySelector('.reader-title span');
   titleB.textContent = meta.title || book.title || 'Без названия';
   titleS.textContent = authorLine(meta);
-  document.title = `${meta.title || book.title} — Страница`;
+  document.title = `${meta.title || book.title || 'Книга'} — Freadly`;
 
   /* ---------- Настройки чтения ---------- */
 
@@ -196,7 +197,12 @@ export async function mountReader(app, bookId, settings) {
     if (!block) return '';
     for (let i = tocEls.length - 1; i >= 0; i--) {
       const el = tocEls[i].el;
-      if (el && el.contains(block)) return tocEls[i].title;
+      if (!el) continue;
+      if (el === block || el.contains(block)) return tocEls[i].title;
+      // Для EPUB заголовок оглавления может быть отдельным элементом перед абзацами
+      try {
+        if (el.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING) return tocEls[i].title;
+      } catch { /* ignore */ }
     }
     return '';
   }
@@ -1017,6 +1023,6 @@ export async function mountReader(app, bookId, settings) {
     if (ro) ro.disconnect();
     clearNativeSelection();
     document.body.classList.remove('is-reader');
-    document.title = 'Страница — читалка FB2';
+    document.title = 'Freadly — читалка книг';
   };
 }

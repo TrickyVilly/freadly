@@ -1,6 +1,6 @@
 {
   "appId": "ru.stranica.reader",
-  "appName": "Страница",
+  "appName": "Freadly",
   "webDir": "www",
   "server": {
     "androidScheme": "https"

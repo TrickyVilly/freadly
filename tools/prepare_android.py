@@ -1,13 +1,13 @@
-"""Оформление Android-проекта «Страница»: иконки запуска, адаптивная иконка и заставка.
+"""Оформление Android-проекта Freadly: название, версия, иконки, заставка и тема запуска.
 
-Шаблон Capacitor приносит стандартные иконки Capacitor, поэтому после
+Шаблон Capacitor приносит стандартные иконки, строки и версию, поэтому после
 `npx cap add android` / `npx cap sync android` запустите:
 
     python tools/prepare_android.py
 
-Скрипт перезаписывает только ресурсы в android/app/src/main/res (png-иконки,
-адаптивную иконку, заставку и тему запуска) и не трогает Java-код и Gradle.
-Чистый Python, без внешних зависимостей.
+Скрипт перезаписывает ресурсы в android/app/src/main/res (png-иконки,
+адаптивную иконку, заставку, тему запуска), название приложения в strings.xml
+и версию в app/build.gradle. Чистый Python, без внешних зависимостей.
 """
 import io
 import os
@@ -31,6 +31,9 @@ except Exception:
 PAPER = (243, 238, 228)
 PAPER_HEX = "#F3EEE4"
 ICON_BG_HEX = "#B6492A"  # акцентный терракотовый (фон адаптивной иконки)
+APP_NAME = "Freadly"
+VERSION_CODE = 2
+VERSION_NAME = "1.1.0"
 
 # Плотности: имя каталога -> множитель к mdpi (48dp = 48px).
 DENSITIES = [
@@ -133,6 +136,44 @@ def patch_styles(steps):
     print("  values/styles.xml: тема запуска дополнена")
 
 
+def patch_strings():
+    """Меняет отображаемое имя приложения в strings.xml (appId не трогаем)."""
+    path = os.path.join(RES, "values", "strings.xml")
+    if not os.path.isfile(path):
+        print("  ! values/strings.xml не найден — название не изменено")
+        return
+    with io.open(path, encoding="utf-8") as f:
+        text = f.read()
+    new_text = text
+    for key in ("app_name", "title_activity_main"):
+        pattern = re.compile(r'(<string\s+name="' + key + r'">)[^<]*(</string>)')
+        new_text = pattern.sub(lambda m: m.group(1) + APP_NAME + m.group(2), new_text)
+    if new_text != text:
+        with io.open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(new_text)
+        print("  values/strings.xml: название приложения обновлено")
+    else:
+        print("  values/strings.xml уже с нужным названием")
+
+
+def patch_version():
+    """Поднимает versionCode/versionName, чтобы APK обновлял установленное приложение."""
+    path = os.path.join(ANDROID, "app", "build.gradle")
+    if not os.path.isfile(path):
+        print("  ! android/app/build.gradle не найден — версия не изменена")
+        return
+    with io.open(path, encoding="utf-8") as f:
+        text = f.read()
+    new_text = re.sub(r"\bversionCode\s+\d+", f"versionCode {VERSION_CODE}", text)
+    new_text = re.sub(r'\bversionName\s+["\'][^"\']*["\']', f'versionName "{VERSION_NAME}"', new_text)
+    if new_text != text:
+        with io.open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(new_text)
+        print(f"  android/app/build.gradle: версия {VERSION_NAME} ({VERSION_CODE})")
+    else:
+        print("  android/app/build.gradle уже с нужной версией")
+
+
 def patch_gradle_properties():
     """Разрешает сборку из папок с кириллицей и пробелами (Windows)."""
     path = os.path.join(ANDROID, "gradle.properties")
@@ -200,6 +241,10 @@ def main():
 
     print("Тема запуска:")
     patch_styles(steps)
+
+    print("Название и версия приложения:")
+    patch_strings()
+    patch_version()
 
     print("Свойства Gradle:")
     patch_gradle_properties()

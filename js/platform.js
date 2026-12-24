@@ -1,6 +1,6 @@
 // Определение среды выполнения: обычный браузер (PWA) или нативное приложение Capacitor
 
-/** true, если страница открыта внутри Android-приложения «Страница» (WebView Capacitor). */
+/** true, если страница открыта внутри Android-приложения «Freadly» (WebView Capacitor). */
 export function isNativeApp() {
   try {
     const cap = typeof window !== 'undefined' ? window.Capacitor : null;

@@ -58,7 +58,7 @@ jobs:
       - name: Синхронизировать Capacitor
         run: npx cap sync android
 
-      - name: Иконки и заставка
+      - name: Оформление Android (иконки, название, версия)
         run: python3 tools/prepare_android.py
 
       - name: Собрать APK
@@ -70,31 +70,31 @@ jobs:
       - name: Подготовить APK
         run: |
           mkdir -p dist
-          cp android/app/build/outputs/apk/debug/app-debug.apk dist/stranica.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/freadly.apk
 
       - name: Загрузить APK как артефакт
         uses: actions/upload-artifact@v7
         with:
-          name: stranica-android-debug
-          path: dist/stranica.apk
+          name: freadly-android-debug
+          path: dist/freadly.apk
           if-no-files-found: error
 
       - name: Прикрепить APK к релизу
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
-          files: dist/stranica.apk
-          name: Страница ${{ github.ref_name }}
+          files: dist/freadly.apk
+          name: Freadly ${{ github.ref_name }}
           body: |
-            **Страница — читалка FB2 для Android**
+            **Freadly — читалка книг FB2 и EPUB для Android**
 
-            `stranica.apk` — отладочная сборка (подписана стандартным отладочным ключом),
+            `freadly.apk` — отладочная сборка (подписана стандартным отладочным ключом),
             устанавливается на телефон вручную. Это то же приложение, что и PWA, но
             работающее без браузера: книги и заметки хранятся в приватном хранилище приложения.
 
             **Как установить**
 
-            1. Скачайте `stranica.apk` на Android-телефон.
+            1. Скачайте `freadly.apk` на Android-телефон.
             2. Откройте файл и разрешите установку из неизвестных источников, когда система спросит.
             3. Нажмите «Установить».
 

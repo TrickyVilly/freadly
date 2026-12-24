@@ -1,6 +1,6 @@
 /* Service worker: офлайн-режим.
    Стратегия network-first: в сети всегда свежая версия, без сети — из кэша. */
-const VERSION = 'stranica-v2';
+const VERSION = 'freadly-v3';
 const SHELL = [
   './',
   './index.html',
@@ -10,6 +10,8 @@ const SHELL = [
   './js/app.js',
   './js/db.js',
   './js/fb2.js',
+  './js/epub.js',
+  './js/book.js',
   './js/ui.js',
   './js/settings.js',
   './js/importer.js',

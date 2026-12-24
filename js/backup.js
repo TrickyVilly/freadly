@@ -4,7 +4,7 @@
 // а если хеш не совпал — по названию и авторам с проверкой текста выделения.
 
 import { listBooks, listStates, saveState, getBookFile } from './db.js';
-import { parseFb2 } from './fb2.js';
+import { parseBook } from './book.js';
 import { HL_COLORS } from './highlights.js';
 import { uid } from './ui.js';
 import { isNativeApp } from './platform.js';
@@ -130,7 +130,7 @@ export async function collectNotesBackup() {
 
 export function notesBackupFileName(date = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
-  return `stranica-zametki-${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}.json`;
+  return `freadly-zametki-${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}.json`;
 }
 
 let nativeBridgePromise = null;
@@ -190,14 +190,14 @@ export function parseNotesBackupText(text) {
     throw new Error('Не удалось прочитать файл: это не JSON.');
   }
   if (!data || typeof data !== 'object' || Array.isArray(data) || data.kind !== NOTES_BACKUP_KIND) {
-    throw new Error('Это не файл заметок и закладок «Страницы».');
+    throw new Error('Это не файл заметок и закладок Freadly.');
   }
   const version = Number(data.version);
   if (!Number.isInteger(version) || version < 1) {
     throw new Error('Неизвестная версия файла заметок.');
   }
   if (version > NOTES_BACKUP_VERSION) {
-    throw new Error('Файл создан более новой версией приложения. Обновите «Страницу» и повторите импорт.');
+    throw new Error('Файл создан более новой версией приложения. Обновите Freadly и повторите импорт.');
   }
   if (!Array.isArray(data.books)) {
     throw new Error('В файле нет списка книг с заметками.');
@@ -223,7 +223,7 @@ function anchorKey(h) {
 async function loadBlockTexts(book) {
   const bytes = await getBookFile(book.id);
   if (!bytes) return null;
-  const parsed = parseFb2(bytes, book.fileName || book.title || '');
+  const parsed = await parseBook(bytes, book.fileName || book.title || '');
   const doc = new DOMParser().parseFromString(
     `<!doctype html><html><body>${parsed.html}</body></html>`, 'text/html',
   );

@@ -34,6 +34,9 @@
   text-align: var(--book-align);
   overflow-wrap: break-word; text-rendering: optimizeLegibility;
   font-kerning: normal;
+  hyphens: auto; -webkit-hyphens: auto;
+  hyphenate-limit-chars: 6 2 3;
+  text-justify: inter-word;
 }
 @media (max-width: 360px) { .book { padding-left: 18px; padding-right: 18px; } }
 @media (min-width: 700px) { .book { padding-left: 40px; padding-right: 40px; } }
@@ -43,7 +46,7 @@
 .fb2-body + .fb2-body { margin-top: 2.2em; padding-top: 1.5em; border-top: 1px solid var(--line); }
 .fb2-title {
   text-indent: 0; text-align: center; font-family: var(--book-font); font-weight: 700;
-  line-height: 1.25; letter-spacing: -.01em; hyphens: manual;
+  line-height: 1.25; letter-spacing: -.01em; hyphens: manual; -webkit-hyphens: manual;
   margin: 1.8em 0 .95em; text-wrap: balance;
 }
 h2.fb2-title { font-size: 1.44em; }
@@ -55,17 +58,19 @@ h4.fb2-title { font-size: 1.08em; margin-top: 1.3em; }
 .fb2-subtitle {
   margin: 1.2em 0 .55em; text-indent: 0; text-align: center; font-weight: 700;
   font-size: .94em; line-height: 1.35; color: var(--fg-soft); letter-spacing: .015em;
+  hyphens: manual; -webkit-hyphens: manual;
 }
 .fb2-empty { height: .95em; }
 .fb2-epigraph {
   margin: .2em 0 1.4em auto; max-width: 88%; font-style: italic; color: var(--fg-soft);
-  text-align: left;
+  text-align: left; hyphens: manual; -webkit-hyphens: manual;
 }
 .fb2-epigraph .fb2-p { text-indent: 0; margin-bottom: .22em; }
 .fb2-epigraph .fb2-text-author { text-align: right; font-style: normal; font-size: .88em; margin: .15em 0 0; color: var(--muted); }
 .fb2-cite {
   margin: .9em 0 1.1em; padding: .1em 0 .1em 1em; border-left: 2px solid var(--line-strong);
   font-style: italic; color: var(--fg-soft); text-align: left;
+  hyphens: manual; -webkit-hyphens: manual;
 }
 .fb2-cite .fb2-p { text-indent: 0; margin-bottom: .3em; }
 .fb2-annotation {
@@ -90,9 +95,27 @@ h4.fb2-title { font-size: 1.08em; margin-top: 1.3em; }
 .fb2-table { border-collapse: collapse; width: 100%; font-size: .92em; text-align: left; }
 .fb2-table td, .fb2-table th {
   border: 1px solid var(--line-strong); padding: 6px 10px; vertical-align: top;
-  text-indent: 0; hyphens: manual;
+  text-indent: 0; hyphens: manual; -webkit-hyphens: manual;
 }
 .fb2-table th { background: var(--surface-2); font-weight: 700; }
+
+/* ---------- Дополнительные блоки EPUB ---------- */
+.epub-block { margin: 0; }
+.epub-list { margin: .4em 0 .75em; padding-left: 1.55em; }
+.epub-list .fb2-p { text-indent: 0; margin-bottom: .28em; }
+.epub-list li { margin-bottom: .18em; }
+.epub-list > li::marker { color: var(--muted); }
+.epub-pre {
+  margin: .8em 0; padding: .7em .9em; border-radius: 10px; background: var(--surface-2);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .86em;
+  line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left;
+  text-indent: 0; hyphens: manual; -webkit-hyphens: manual;
+}
+.epub-hr { border: 0; border-top: 1px solid var(--line); margin: 1.2em 0; }
+.epub-center { text-align: center; hyphens: manual; -webkit-hyphens: manual; }
+.epub-center > .fb2-p { text-indent: 0; }
+.fb2-figure figcaption { margin-top: .5em; text-indent: 0; }
+.epub-anchor { display: block; height: 0; }
 .fb2-link {
   color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px;
   text-underline-offset: 2px; text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
@@ -110,18 +133,19 @@ h4.fb2-title { font-size: 1.08em; margin-top: 1.3em; }
 
 /* ---------- Выделения ---------- */
 mark.hl {
-  color: inherit; background: transparent; border-radius: 3px; padding: .1em 0;
+  color: inherit; background-color: transparent; border-radius: 3px; padding: .1em 0;
   cursor: pointer; -webkit-box-decoration-break: clone; box-decoration-break: clone;
   transition: background-color .2s ease, box-shadow .2s ease;
 }
-.hl--yellow { background: rgba(250, 204, 21, .44); }
-.hl--green { background: rgba(70, 196, 118, .36); }
-.hl--blue { background: rgba(96, 165, 250, .4); }
-.hl--pink { background: rgba(244, 114, 182, .38); }
-[data-theme="dark"] .hl--yellow, [data-theme="night"] .hl--yellow { background: rgba(250, 204, 21, .3); }
-[data-theme="dark"] .hl--green, [data-theme="night"] .hl--green { background: rgba(70, 196, 118, .28); }
-[data-theme="dark"] .hl--blue, [data-theme="night"] .hl--blue { background: rgba(96, 165, 250, .33); }
-[data-theme="dark"] .hl--pink, [data-theme="night"] .hl--pink { background: rgba(244, 114, 182, .3); }
+/* Цвет фона задаём селектором сильнее `mark.hl`, иначе прозрачный фон перекрывает палитру */
+mark.hl.hl--yellow { background-color: rgba(250, 204, 21, .46); }
+mark.hl.hl--green { background-color: rgba(70, 196, 118, .36); }
+mark.hl.hl--blue { background-color: rgba(96, 165, 250, .42); }
+mark.hl.hl--pink { background-color: rgba(244, 114, 182, .4); }
+[data-theme="dark"] mark.hl.hl--yellow, [data-theme="night"] mark.hl.hl--yellow { background-color: rgba(250, 204, 21, .34); }
+[data-theme="dark"] mark.hl.hl--green, [data-theme="night"] mark.hl.hl--green { background-color: rgba(70, 196, 118, .32); }
+[data-theme="dark"] mark.hl.hl--blue, [data-theme="night"] mark.hl.hl--blue { background-color: rgba(96, 165, 250, .38); }
+[data-theme="dark"] mark.hl.hl--pink, [data-theme="night"] mark.hl.hl--pink { background-color: rgba(244, 114, 182, .35); }
 mark.hl[data-note="1"] {
   text-decoration: underline; text-decoration-style: dotted; text-decoration-thickness: 1.5px;
   text-underline-offset: .22em; text-decoration-color: color-mix(in srgb, var(--fg) 55%, transparent);
