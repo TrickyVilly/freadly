@@ -43,5 +43,25 @@ if (Capacitor.isNativePlatform()) {
         throw err;
       }
     },
+
+    /**
+     * Открывает системное меню «Поделиться» с текстом цитаты.
+     * Отмена меню не считается ошибкой.
+     * @returns {Promise<{canceled: boolean}>}
+     */
+    async shareText({ title = '', text = '', dialogTitle = 'Поделиться' } = {}) {
+      try {
+        await Share.share({
+          title: String(title || ''),
+          text: String(text ?? ''),
+          dialogTitle: String(dialogTitle || 'Поделиться'),
+        });
+        return { canceled: false };
+      } catch (err) {
+        const msg = String((err && (err.message || err.errorMessage)) || err || '');
+        if (/cancel/i.test(msg)) return { canceled: true };
+        throw err;
+      }
+    },
   };
 }

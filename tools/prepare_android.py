@@ -32,8 +32,8 @@ PAPER = (243, 238, 228)
 PAPER_HEX = "#F3EEE4"
 ICON_BG_HEX = "#B6492A"  # акцентный терракотовый (фон адаптивной иконки)
 APP_NAME = "Freadly"
-VERSION_CODE = 2
-VERSION_NAME = "1.1.0"
+VERSION_CODE = 3
+VERSION_NAME = "1.2.0"
 
 # Плотности: имя каталога -> множитель к mdpi (48dp = 48px).
 DENSITIES = [

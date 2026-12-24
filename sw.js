@@ -1,6 +1,6 @@
 /* Service worker: офлайн-режим.
    Стратегия network-first: в сети всегда свежая версия, без сети — из кэша. */
-const VERSION = 'freadly-v3';
+const VERSION = 'freadly-v4';
 const SHELL = [
   './',
   './index.html',
@@ -18,6 +18,7 @@ const SHELL = [
   './js/library.js',
   './js/reader.js',
   './js/highlights.js',
+  './js/share.js',
   './js/backup.js',
   './js/platform.js',
   './assets/sample.fb2',

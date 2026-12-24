@@ -1,7 +1,7 @@
-// Хранилище: IndexedDB (книги, исходные файлы, прогресс/закладки/заметки)
+// Хранилище: IndexedDB (книги, исходные файлы, прогресс/закладки/заметки, полки)
 
 const DB_NAME = 'stranica-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise = null;
 
@@ -18,6 +18,7 @@ function openDb() {
         if (!db.objectStoreNames.contains('books')) db.createObjectStore('books', { keyPath: 'id' });
         if (!db.objectStoreNames.contains('files')) db.createObjectStore('files', { keyPath: 'id' });
         if (!db.objectStoreNames.contains('states')) db.createObjectStore('states', { keyPath: 'bookId' });
+        if (!db.objectStoreNames.contains('shelves')) db.createObjectStore('shelves', { keyPath: 'id' });
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error || new Error('Не удалось открыть хранилище'));
@@ -50,6 +51,33 @@ export async function listBooks() {
 export async function listStates() {
   const db = await openDb();
   return reqPromise(db.transaction('states', 'readonly').objectStore('states').getAll());
+}
+
+export async function listShelves() {
+  const db = await openDb();
+  return reqPromise(db.transaction('shelves', 'readonly').objectStore('shelves').getAll());
+}
+
+export async function saveShelf(shelf) {
+  const db = await openDb();
+  const tx = db.transaction('shelves', 'readwrite');
+  tx.objectStore('shelves').put(shelf);
+  await txDone(tx);
+}
+
+/** Удаляет полку и убирает её из книг, не трогая сами книги и заметки. */
+export async function deleteShelf(shelfId) {
+  const db = await openDb();
+  const tx = db.transaction(['shelves', 'books'], 'readwrite');
+  tx.objectStore('shelves').delete(shelfId);
+  const booksStore = tx.objectStore('books');
+  const all = await reqPromise(booksStore.getAll());
+  for (const book of all) {
+    if (Array.isArray(book.shelfIds) && book.shelfIds.includes(shelfId)) {
+      booksStore.put({ ...book, shelfIds: book.shelfIds.filter((id) => id !== shelfId) });
+    }
+  }
+  await txDone(tx);
 }
 
 export async function getBook(id) {

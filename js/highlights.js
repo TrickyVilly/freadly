@@ -1,13 +1,15 @@
-// Выделения в тексте книги: применяем как <mark> поверх HTML читалки.
-// Якорь выделения хранится как позиции в блоках [data-b]: {start:{b,o}, end:{b,o}}.
+// Выделения и цитаты в тексте книги: применяем как <mark> поверх HTML читалки.
+// Якорь хранится как позиции в блоках [data-b]: {start:{b,o}, end:{b,o}}.
+// Выделения/заметки подсвечиваются фоном (mark.hl), цитаты — цветной линией снизу (mark.qt).
 
 export const HL_COLORS = ['yellow', 'green', 'blue', 'pink'];
 export const HL_COLOR_VALUES = { yellow: '#f2bd1d', green: '#35b268', blue: '#4f93e8', pink: '#e26aa4' };
 export const HL_COLOR_LABELS = { yellow: 'Жёлтый', green: 'Зелёный', blue: 'Синий', pink: 'Розовый' };
+export const QUOTE_DEFAULT_COLOR = 'yellow';
 
-/** Снимает все <mark class="hl"> и восстанавливает исходные текстовые узлы. */
+/** Снимает все <mark class="hl"> и <mark class="qt"> и восстанавливает исходные текстовые узлы. */
 export function clearMarks(content) {
-  const marks = Array.from(content.querySelectorAll('mark.hl'));
+  const marks = Array.from(content.querySelectorAll('mark.hl, mark.qt'));
   for (const m of marks) {
     const parent = m.parentNode;
     if (!parent) continue;
@@ -17,7 +19,7 @@ export function clearMarks(content) {
   content.normalize();
 }
 
-function wrapSegment(block, from, to, hl) {
+function wrapSegment(block, from, to, item, kind) {
   if (to <= from) return;
   const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
   const nodes = [];
@@ -36,29 +38,39 @@ function wrapSegment(block, from, to, hl) {
     if (s > 0) target = target.splitText(s);
     if (e - s < target.nodeValue.length) target.splitText(e - s);
     const mark = document.createElement('mark');
-    mark.className = 'hl hl--' + hl.color;
-    mark.dataset.hl = hl.id;
-    if (hl.note && hl.note.trim()) mark.dataset.note = '1';
+    if (kind === 'quote') {
+      mark.className = 'qt qt--' + item.color;
+      mark.dataset.qt = item.id;
+    } else {
+      mark.className = 'hl hl--' + item.color;
+      mark.dataset.hl = item.id;
+      if (item.note && item.note.trim()) mark.dataset.note = '1';
+    }
     target.parentNode.insertBefore(mark, target);
     mark.appendChild(target);
   }
 }
 
-/** Полностью перерисовывает все выделения книги. */
-export function applyHighlights(content, highlights) {
-  clearMarks(content);
-  const sorted = [...highlights].sort((a, b) => a.start.b - b.start.b || a.start.o - b.start.o);
-  for (const hl of sorted) {
-    for (let b = hl.start.b; b <= hl.end.b; b++) {
+function applyItems(content, items, kind) {
+  const sorted = [...items].sort((a, b) => a.start.b - b.start.b || a.start.o - b.start.o);
+  for (const item of sorted) {
+    for (let b = item.start.b; b <= item.end.b; b++) {
       const block = content.querySelector(`[data-b="${b}"]`);
       if (!block) continue;
       const len = block.textContent.length;
-      const s = b === hl.start.b ? hl.start.o : 0;
-      const e = b === hl.end.b ? hl.end.o : len;
+      const s = b === item.start.b ? item.start.o : 0;
+      const e = b === item.end.b ? item.end.o : len;
       if (e <= 0 || s >= len) continue;
-      wrapSegment(block, Math.max(0, Math.min(s, len)), Math.max(0, Math.min(e, len)), hl);
+      wrapSegment(block, Math.max(0, Math.min(s, len)), Math.max(0, Math.min(e, len)), item, kind);
     }
   }
+}
+
+/** Полностью перерисовывает выделения и цитаты книги. */
+export function applyHighlights(content, highlights = [], quotes = []) {
+  clearMarks(content);
+  applyItems(content, highlights || [], 'highlight');
+  applyItems(content, quotes || [], 'quote');
 }
 
 export function blockOf(node, content) {
@@ -99,4 +111,10 @@ export function setActiveHighlight(content, id) {
   content.querySelectorAll('mark.hl.is-active').forEach((m) => m.classList.remove('is-active'));
   if (!id) return;
   content.querySelectorAll(`mark.hl[data-hl="${escapeSelector(id)}"]`).forEach((m) => m.classList.add('is-active'));
+}
+
+export function setActiveQuote(content, id) {
+  content.querySelectorAll('mark.qt.is-active').forEach((m) => m.classList.remove('is-active'));
+  if (!id) return;
+  content.querySelectorAll(`mark.qt[data-qt="${escapeSelector(id)}"]`).forEach((m) => m.classList.add('is-active'));
 }

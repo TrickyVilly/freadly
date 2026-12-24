@@ -7,9 +7,10 @@ import {
 } from './ui.js';
 import { applyAppearance, saveSettings, FONT_SIZE_MIN, FONT_SIZE_MAX } from './settings.js';
 import {
-  HL_COLORS, HL_COLOR_VALUES, HL_COLOR_LABELS, applyHighlights, selectionAnchor,
-  setActiveHighlight, escapeSelector,
+  HL_COLORS, HL_COLOR_VALUES, HL_COLOR_LABELS, QUOTE_DEFAULT_COLOR, applyHighlights, selectionAnchor,
+  setActiveHighlight, setActiveQuote, escapeSelector,
 } from './highlights.js';
+import { shareText, copyText } from './share.js';
 
 const THEME_LABELS = { light: 'Светлая', sepia: 'Сепия', dark: 'Тёмная', night: 'Ночь' };
 const LINE_OPTIONS = [
@@ -74,6 +75,7 @@ export async function mountReader(app, bookId, settings) {
     chapter: stored?.chapter || '',
     bookmarks: Array.isArray(stored?.bookmarks) ? stored.bookmarks : [],
     highlights: Array.isArray(stored?.highlights) ? stored.highlights : [],
+    quotes: Array.isArray(stored?.quotes) ? stored.quotes : [],
   };
 
   const meta = parsed.meta;
@@ -106,12 +108,14 @@ export async function mountReader(app, bookId, settings) {
         <button type="button" class="tool" data-act="toc">${icon('toc')}<span>Оглавление</span></button>
         <button type="button" class="tool" data-act="bookmarks">${icon('bookmark')}<span>Закладки</span></button>
         <button type="button" class="tool" data-act="notes">${icon('notes')}<span>Заметки</span></button>
+        <button type="button" class="tool" data-act="quotes">${icon('quote')}<span>Цитаты</span></button>
         <button type="button" class="tool" data-act="settings">${icon('settings')}<span>Настройки</span></button>
       </nav>
     </footer>
     <div class="sel-toolbar" id="selToolbar" hidden role="toolbar" aria-label="Действия с выделенным текстом">
       ${HL_COLORS.map((c) => `<button type="button" class="sel-swatch" data-color="${c}" aria-label="Выделить: ${HL_COLOR_LABELS[c]}" title="${HL_COLOR_LABELS[c]}"><i class="sw-${c}"></i></button>`).join('')}
       <span class="sel-divider" aria-hidden="true"></span>
+      <button type="button" class="sel-note-btn sel-quote-btn" data-quote="1" title="Сохранить выделенное как цитату">${icon('quote')}<span>Цитата</span></button>
       <button type="button" class="sel-note-btn" data-note="1" title="Выделить и добавить заметку">${icon('notes')}<span>Заметка</span></button>
     </div>`;
   app.replaceChildren(readerEl);
@@ -252,6 +256,7 @@ export async function mountReader(app, bookId, settings) {
       chapter: currentChapterTitle(),
       bookmarks: state.bookmarks,
       highlights: state.highlights,
+      quotes: state.quotes,
     };
   }
 
@@ -352,10 +357,9 @@ export async function mountReader(app, bookId, settings) {
     flashEl(el);
   }
 
-  function jumpToHighlight(hl) {
-    if (!hl) return;
-    const sel = escapeSelector(hl.id);
-    const marks = Array.from(content.querySelectorAll(`mark.hl[data-hl="${sel}"]`));
+  function jumpToMark(markSelector, item) {
+    if (!item) return;
+    const marks = Array.from(content.querySelectorAll(markSelector));
     recomputeLayout();
     if (marks.length) {
       scrollEl.scrollTo({
@@ -365,11 +369,21 @@ export async function mountReader(app, bookId, settings) {
       marks.forEach((m) => flashEl(m, 1800));
       return;
     }
-    const el = blocks[Math.max(0, Math.min(blocks.length - 1, hl.start.b))];
+    const el = blocks[Math.max(0, Math.min(blocks.length - 1, item.start.b))];
     if (el) {
       scrollEl.scrollTo({ top: Math.max(0, elementTop(el) - 86), behavior: scrollBehavior });
       flashEl(el);
     }
+  }
+
+  function jumpToHighlight(hl) {
+    if (!hl) return;
+    jumpToMark(`mark.hl[data-hl="${escapeSelector(hl.id)}"]`, hl);
+  }
+
+  function jumpToQuote(q) {
+    if (!q) return;
+    jumpToMark(`mark.qt[data-qt="${escapeSelector(q.id)}"]`, q);
   }
 
   /* ---------- Верхние/нижние панели ---------- */
@@ -555,10 +569,10 @@ export async function mountReader(app, bookId, settings) {
           if (val !== (hl.note || '')) { hl.note = val; hl.updatedAt = Date.now(); dirty = true; }
         }
         if (dirty && state.highlights.some((h) => h.id === hl.id)) {
-          applyHighlights(content, state.highlights);
+          applyHighlights(content, state.highlights, state.quotes);
           persistNow();
         } else if (!state.highlights.some((h) => h.id === hl.id)) {
-          applyHighlights(content, state.highlights);
+          applyHighlights(content, state.highlights, state.quotes);
         }
         setActiveHighlight(content, null);
         if (typeof onClosed === 'function') onClosed();
@@ -586,7 +600,7 @@ export async function mountReader(app, bookId, settings) {
             b.classList.toggle('is-active', on);
             b.setAttribute('aria-pressed', on ? 'true' : 'false');
           });
-          applyHighlights(content, state.highlights);
+          applyHighlights(content, state.highlights, state.quotes);
           setActiveHighlight(content, hl.id);
         }
         return;
@@ -623,6 +637,207 @@ export async function mountReader(app, bookId, settings) {
     });
   }
 
+  /* ---------- Цитаты ---------- */
+
+  function quoteSourceLine() {
+    const authors = (meta.authors && meta.authors.length ? meta.authors.join(', ') : '')
+      || (book.authors && book.authors.length ? book.authors.join(', ') : '');
+    const bookTitle = meta.title || book.title || '';
+    if (authors && bookTitle) return `${authors} — «${bookTitle}»`;
+    if (bookTitle) return `«${bookTitle}»`;
+    return authors;
+  }
+
+  function quoteShareText(q) {
+    const parts = [`«${q.text}»`];
+    const source = quoteSourceLine();
+    if (source) parts.push(`— ${source}`);
+    return parts.join('\n\n');
+  }
+
+  function quoteShareTitle() {
+    const bookTitle = meta.title || book.title || '';
+    return bookTitle ? `Цитата из книги «${bookTitle}»` : 'Цитата';
+  }
+
+  async function shareQuote(q) {
+    try {
+      const res = await shareText({
+        title: quoteShareTitle(),
+        text: quoteShareText(q),
+        dialogTitle: 'Поделиться цитатой',
+      });
+      if (res.mode === 'copy' && !res.canceled) {
+        toast('Цитата скопирована', { iconName: 'check', duration: 2200 });
+      }
+    } catch (err) {
+      console.warn('Не удалось поделиться цитатой:', err);
+      toast('Не удалось поделиться цитатой', { iconName: 'alert', duration: 2800 });
+    }
+  }
+
+  async function copyQuote(q) {
+    const ok = await copyText(quoteShareText(q));
+    toast(ok ? 'Цитата скопирована' : 'Не удалось скопировать цитату', {
+      iconName: ok ? 'check' : 'alert', duration: 2000,
+    });
+  }
+
+  function openQuoteSheet(id) {
+    const q = state.quotes.find((x) => x.id === id);
+    if (!q) return;
+
+    const box = document.createElement('div');
+    box.className = 'hl-editor qt-viewer';
+    box.innerHTML = `
+      <div class="hl-swatches" role="group" aria-label="Цвет цитаты">
+        ${HL_COLORS.map((c) => `<button type="button" class="hl-swatch${c === q.color ? ' is-active' : ''}" data-color="${c}" aria-label="${HL_COLOR_LABELS[c]}" aria-pressed="${c === q.color}"><i class="sw-${c}">${icon('check')}</i></button>`).join('')}
+      </div>
+      <blockquote class="hl-quote"></blockquote>
+      <p class="qt-source"></p>
+      <div class="qt-actions">
+        <button type="button" class="btn btn-primary" data-act="share">${icon('share')}<span>Поделиться</span></button>
+        <div class="qt-actions-row">
+          <button type="button" class="btn btn-secondary" data-act="copy">${icon('copy')}<span>Копировать</span></button>
+          <button type="button" class="btn btn-danger-ghost" data-act="delete">${icon('trash')}<span>Удалить</span></button>
+        </div>
+      </div>`;
+    const quoteEl = box.querySelector('.hl-quote');
+    quoteEl.textContent = q.text;
+    quoteEl.style.setProperty('--hl-c', HL_COLOR_VALUES[q.color] || '#f2bd1d');
+    const chapter = chapterForBlock(q.start.b) || currentChapterTitle();
+    box.querySelector('.qt-source').textContent = [chapter, formatDate(q.createdAt)].filter(Boolean).join(' · ');
+    setActiveQuote(content, q.id);
+
+    const sheet = openSheet({
+      title: 'Цитата',
+      theme: settings.theme,
+      body: box,
+      labelledBy: 'sheetTitleQuote',
+      onClose: () => {
+        setActiveQuote(content, null);
+        if (!state.quotes.some((x) => x.id === q.id)) {
+          applyHighlights(content, state.highlights, state.quotes);
+        }
+      },
+    });
+
+    box.addEventListener('click', async (e) => {
+      const sw = e.target.closest('.hl-swatch');
+      if (sw) {
+        const c = sw.dataset.color;
+        if (c && c !== q.color) {
+          q.color = c;
+          q.updatedAt = Date.now();
+          quoteEl.style.setProperty('--hl-c', HL_COLOR_VALUES[c] || '#f2bd1d');
+          box.querySelectorAll('.hl-swatch').forEach((b) => {
+            const on = b.dataset.color === c;
+            b.classList.toggle('is-active', on);
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+          });
+          applyHighlights(content, state.highlights, state.quotes);
+          setActiveQuote(content, q.id);
+          persistNow();
+        }
+        return;
+      }
+      const btn = e.target.closest('[data-act]');
+      if (!btn || sheet.isClosed()) return;
+      const act = btn.dataset.act;
+      if (act === 'share') {
+        shareQuote(q);
+      } else if (act === 'copy') {
+        copyQuote(q);
+      } else if (act === 'delete') {
+        const ok = await confirmDialog({
+          title: 'Удалить цитату?',
+          message: 'Цитата исчезнет из книги и из коллекции «Цитаты». Заметки и закладки останутся.',
+          confirmLabel: 'Удалить',
+          cancelLabel: 'Отмена',
+          danger: true,
+          theme: settings.theme,
+        });
+        if (!ok || sheet.isClosed()) return;
+        state.quotes = state.quotes.filter((x) => x.id !== q.id);
+        applyHighlights(content, state.highlights, state.quotes);
+        persistNow();
+        sheet.close('delete');
+        toast('Цитата удалена', { iconName: 'trash', duration: 1800 });
+      }
+    });
+  }
+
+  function openQuotesSheet() {
+    const listEl = document.createElement('div');
+    listEl.className = 'notes-panel';
+    const handle = openSheet({
+      title: 'Цитаты', theme: settings.theme, body: listEl, labelledBy: 'sheetTitleQuotes',
+    });
+
+    const render = () => {
+      const items = [...state.quotes].sort((a, b) => a.start.b - b.start.b || a.start.o - b.start.o);
+      handle.setCount(items.length || null);
+      listEl.replaceChildren();
+      if (!items.length) {
+        listEl.append(emptyState('quote', 'Пока нет цитат', 'Выделите фрагмент текста в книге и нажмите «Цитата» на панели выделения — он сохранится с цветным подчёркиванием, и им можно будет поделиться.'));
+        return;
+      }
+      const ul = document.createElement('ul');
+      ul.className = 'list';
+      for (const q of items) {
+        const li = document.createElement('li');
+        li.className = 'list-item quote-item';
+        li.dataset.id = q.id;
+        li.innerHTML = `
+          <span class="quote-glyph" style="--hl-c:${HL_COLOR_VALUES[q.color] || '#f2bd1d'}" aria-hidden="true">${icon('quote')}</span>
+          <button type="button" class="list-main" data-open="1">
+            <span class="note-quote"></span>
+            <span class="list-meta">${esc(chapterForBlock(q.start.b) || currentChapterTitle() || 'Книга')}<i></i>${esc(formatDate(q.createdAt))}</span>
+          </button>
+          <span class="list-actions">
+            <button type="button" class="icon-btn" data-share="1" aria-label="Поделиться цитатой" title="Поделиться">${icon('share')}</button>
+            <button type="button" class="icon-btn del" data-del="1" aria-label="Удалить цитату" title="Удалить">${icon('trash')}</button>
+          </span>`;
+        li.querySelector('.note-quote').textContent = q.text;
+        ul.append(li);
+      }
+      listEl.append(ul);
+    };
+
+    render();
+
+    listEl.addEventListener('click', async (e) => {
+      const li = e.target.closest('.quote-item');
+      if (!li) return;
+      const id = li.dataset.id;
+      const q = state.quotes.find((x) => x.id === id);
+      if (!q) { render(); return; }
+      if (e.target.closest('[data-share]')) {
+        shareQuote(q);
+        return;
+      }
+      if (e.target.closest('[data-del]')) {
+        const ok = await confirmDialog({
+          title: 'Удалить цитату?',
+          message: 'Цитата исчезнет из книги и из коллекции «Цитаты». Заметки и закладки останутся.',
+          confirmLabel: 'Удалить',
+          cancelLabel: 'Отмена',
+          danger: true,
+          theme: settings.theme,
+        });
+        if (!ok || handle.isClosed()) return;
+        state.quotes = state.quotes.filter((x) => x.id !== id);
+        applyHighlights(content, state.highlights, state.quotes);
+        persistNow();
+        render();
+        toast('Цитата удалена', { iconName: 'trash', duration: 1800 });
+        return;
+      }
+      jumpToQuote(q);
+      handle.close('jump');
+    });
+  }
+
   function openNotesSheet() {
     const listEl = document.createElement('div');
     listEl.className = 'notes-panel';
@@ -635,7 +850,7 @@ export async function mountReader(app, bookId, settings) {
       handle.setCount(items.length || null);
       listEl.replaceChildren();
       if (!items.length) {
-        listEl.append(emptyState('notes', 'Пока нет заметок', 'Выделите фрагмент текста в книге, чтобы сохранить цитату или добавить комментарий.'));
+        listEl.append(emptyState('notes', 'Пока нет заметок', 'Выделите фрагмент текста в книге, чтобы добавить заметку или комментарий.'));
         return;
       }
       const ul = document.createElement('ul');
@@ -681,7 +896,7 @@ export async function mountReader(app, bookId, settings) {
         });
         if (!ok || handle.isClosed()) return;
         state.highlights = state.highlights.filter((h) => h.id !== id);
-        applyHighlights(content, state.highlights);
+        applyHighlights(content, state.highlights, state.quotes);
         persistNow();
         render();
         toast('Удалено', { iconName: 'trash', duration: 1800 });
@@ -763,26 +978,48 @@ export async function mountReader(app, bookId, settings) {
       updatedAt: Date.now(),
     };
     state.highlights.push(hl);
-    applyHighlights(content, state.highlights);
+    applyHighlights(content, state.highlights, state.quotes);
     persistNow();
     return hl;
+  }
+
+  function createQuoteFromSelection(anchor, color = QUOTE_DEFAULT_COLOR) {
+    const quote = {
+      id: uid(),
+      color: HL_COLORS.includes(color) ? color : QUOTE_DEFAULT_COLOR,
+      start: anchor.start,
+      end: anchor.end,
+      text: anchor.text,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    state.quotes.push(quote);
+    applyHighlights(content, state.highlights, state.quotes);
+    persistNow();
+    return quote;
   }
 
   toolbar.addEventListener('pointerdown', (e) => { e.preventDefault(); });
   toolbar.addEventListener('mousedown', (e) => { e.preventDefault(); });
   toolbar.addEventListener('click', (e) => {
     const sw = e.target.closest('.sel-swatch');
+    const quoteBtn = e.target.closest('[data-quote]');
     const noteBtn = e.target.closest('[data-note]');
-    if (!sw && !noteBtn) return;
+    if (!sw && !quoteBtn && !noteBtn) return;
     e.preventDefault();
     e.stopPropagation();
     if (!pendingSelection) return;
     const anchor = pendingSelection;
-    const color = sw ? sw.dataset.color : 'yellow';
     pendingSelection = null;
     hideSelectionToolbar();
     suppressClickUntil = Date.now() + 600;
     clearNativeSelection();
+    if (quoteBtn) {
+      createQuoteFromSelection(anchor);
+      toast('Цитата сохранена', { iconName: 'quote', duration: 2000 });
+      return;
+    }
+    const color = sw ? sw.dataset.color : 'yellow';
     const hl = createHighlightFromSelection(anchor, color);
     openHighlightEditor(hl.id, { focusNote: true });
   });
@@ -916,15 +1153,22 @@ export async function mountReader(app, bookId, settings) {
     else if (act === 'toc') openTocSheet();
     else if (act === 'bookmarks') openBookmarksSheet();
     else if (act === 'notes') openNotesSheet();
+    else if (act === 'quotes') openQuotesSheet();
     else if (act === 'settings') openSettingsSheet();
   });
 
   content.addEventListener('click', (e) => {
-    const mark = e.target.closest('mark.hl');
+    const mark = e.target.closest('mark.hl, mark.qt');
     if (mark) {
       e.preventDefault();
       e.stopPropagation();
       suppressClickUntil = Date.now() + 450;
+      if (mark.matches('mark.qt')) {
+        const id = mark.dataset.qt;
+        setActiveQuote(content, id);
+        openQuoteSheet(id);
+        return;
+      }
       const id = mark.dataset.hl;
       setActiveHighlight(content, id);
       openHighlightEditor(id);
@@ -949,7 +1193,7 @@ export async function mountReader(app, bookId, settings) {
   }, true);
 
   scrollEl.addEventListener('click', (e) => {
-    if (e.target.closest('a, mark.hl')) return;
+    if (e.target.closest('a, mark.hl, mark.qt')) return;
     if (Date.now() < suppressClickUntil) return;
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed && String(sel).trim()) return;
@@ -978,7 +1222,7 @@ export async function mountReader(app, bookId, settings) {
 
   /* ---------- Первичная отрисовка ---------- */
 
-  applyHighlights(content, state.highlights);
+  applyHighlights(content, state.highlights, state.quotes);
   recomputeLayout();
   scrollEl.focus({ preventScroll: true });
 

@@ -84,13 +84,35 @@ function cleanHighlight(raw) {
   };
 }
 
+function cleanQuote(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const start = cleanPoint(raw.start);
+  const end = cleanPoint(raw.end);
+  if (!start || !end) return null;
+  if (!(start.b < end.b || (start.b === end.b && start.o < end.o))) return null;
+  if (end.b - start.b > MAX_HIGHLIGHT_BLOCKS) return null;
+  if (!HL_COLORS.includes(raw.color)) return null;
+  const text = textField(raw.text, 6000).trim();
+  if (!text) return null;
+  const createdAt = numField(raw.createdAt, 0);
+  const updatedAt = numField(raw.updatedAt, 0);
+  return {
+    color: raw.color,
+    start,
+    end,
+    text,
+    createdAt: createdAt > 0 ? createdAt : Date.now(),
+    updatedAt: updatedAt > 0 ? updatedAt : (createdAt > 0 ? createdAt : Date.now()),
+  };
+}
+
 /* ---------- Экспорт ---------- */
 
-/** Собирает данные всех книг, у которых есть заметки/выделения или закладки. */
+/** Собирает данные всех книг, у которых есть заметки/выделения, цитаты или закладки. */
 export async function collectNotesBackup() {
   const [books, states] = await Promise.all([listBooks(), listStates()]);
   const stateByBook = new Map(states.map((s) => [s.bookId, s]));
-  const stats = { books: 0, bookmarks: 0, highlights: 0, notes: 0 };
+  const stats = { books: 0, bookmarks: 0, highlights: 0, notes: 0, quotes: 0 };
   const entries = [];
 
   for (const book of books) {
@@ -100,7 +122,9 @@ export async function collectNotesBackup() {
       .map(cleanBookmark).filter(Boolean).slice(0, MAX_ITEMS_PER_TYPE);
     const highlights = (Array.isArray(st.highlights) ? st.highlights : [])
       .map(cleanHighlight).filter(Boolean).slice(0, MAX_ITEMS_PER_TYPE);
-    if (!bookmarks.length && !highlights.length) continue;
+    const quotes = (Array.isArray(st.quotes) ? st.quotes : [])
+      .map(cleanQuote).filter(Boolean).slice(0, MAX_ITEMS_PER_TYPE);
+    if (!bookmarks.length && !highlights.length && !quotes.length) continue;
 
     entries.push({
       title: String(book.title || ''),
@@ -109,11 +133,13 @@ export async function collectNotesBackup() {
       fileName: String(book.fileName || ''),
       bookmarks,
       highlights,
+      quotes,
     });
     stats.books++;
     stats.bookmarks += bookmarks.length;
     stats.highlights += highlights.length;
     stats.notes += highlights.filter((h) => h.note).length;
+    stats.quotes += quotes.length;
   }
 
   return {
@@ -299,6 +325,9 @@ export async function importNotesData(data) {
     highlightsAdded: 0,
     highlightsExisting: 0,
     highlightsMismatch: 0,
+    quotesAdded: 0,
+    quotesExisting: 0,
+    quotesMismatch: 0,
     invalidItems: 0,
     notesAdded: 0,
   };
@@ -326,10 +355,15 @@ export async function importNotesData(data) {
     }
     const rawBookmarks = Array.isArray(entry.bookmarks) ? entry.bookmarks : [];
     const rawHighlights = Array.isArray(entry.highlights) ? entry.highlights : [];
-    if (rawBookmarks.length > MAX_ITEMS_PER_TYPE || rawHighlights.length > MAX_ITEMS_PER_TYPE) {
+    const rawQuotes = Array.isArray(entry.quotes) ? entry.quotes : [];
+    if (
+      rawBookmarks.length > MAX_ITEMS_PER_TYPE
+      || rawHighlights.length > MAX_ITEMS_PER_TYPE
+      || rawQuotes.length > MAX_ITEMS_PER_TYPE
+    ) {
       throw new Error('Файл слишком большой для импорта.');
     }
-    if (!rawBookmarks.length && !rawHighlights.length) continue;
+    if (!rawBookmarks.length && !rawHighlights.length && !rawQuotes.length) continue;
 
     const bookmarks = [];
     for (const raw of rawBookmarks) {
@@ -341,7 +375,12 @@ export async function importNotesData(data) {
       const c = cleanHighlight(raw);
       if (c) highlights.push(c); else result.invalidItems++;
     }
-    if (!bookmarks.length && !highlights.length) continue;
+    const quotes = [];
+    for (const raw of rawQuotes) {
+      const c = cleanQuote(raw);
+      if (c) quotes.push(c); else result.invalidItems++;
+    }
+    if (!bookmarks.length && !highlights.length && !quotes.length) continue;
 
     const hash = typeof entry.hash === 'string' ? entry.hash.toLowerCase() : '';
     let candidates = [];
@@ -359,22 +398,24 @@ export async function importNotesData(data) {
           authors: Array.isArray(entry.authors) ? entry.authors.map(String).filter(Boolean) : [],
           bookmarks: 0,
           highlights: 0,
+          quotes: 0,
         };
         result.missing.push(item);
       }
       item.bookmarks += bookmarks.length;
       item.highlights += highlights.length;
+      item.quotes += quotes.length;
       continue;
     }
 
     // Если совпадение только по названию (хеш не совпал) и книг несколько,
-    // выбираем ту, к тексту которой подходит больше выделений.
+    // выбираем ту, к тексту которой подходит больше выделений и цитат.
     let book = candidates[0];
-    if (candidates.length > 1 && highlights.length) {
+    if (candidates.length > 1 && (highlights.length || quotes.length)) {
       let bestScore = -1;
       for (const cand of candidates) {
         const texts = await blockTextsFor(cand);
-        const score = countFitting(highlights, texts);
+        const score = countFitting([...highlights, ...quotes], texts);
         if (score > bestScore) { bestScore = score; book = cand; }
       }
     }
@@ -382,11 +423,12 @@ export async function importNotesData(data) {
     result.booksMatched++;
     let state = statesByBook.get(book.id);
     if (!state) {
-      state = { bookId: book.id, percent: 0, block: 0, chapter: '', bookmarks: [], highlights: [] };
+      state = { bookId: book.id, percent: 0, block: 0, chapter: '', bookmarks: [], highlights: [], quotes: [] };
       statesByBook.set(book.id, state);
     }
     if (!Array.isArray(state.bookmarks)) state.bookmarks = [];
     if (!Array.isArray(state.highlights)) state.highlights = [];
+    if (!Array.isArray(state.quotes)) state.quotes = [];
     let touched = false;
 
     // Закладки: в книге не может быть двух закладок на один блок.
@@ -424,6 +466,26 @@ export async function importNotesData(data) {
         existingAnchors.add(key);
         result.highlightsAdded++;
         if (hl.note) result.notesAdded++;
+        touched = true;
+      }
+    }
+
+    // Цитаты: отдельная коллекция, но проверяем якоря так же, как у выделений.
+    if (quotes.length) {
+      const blockTexts = await blockTextsFor(book);
+      const existingAnchors = new Set();
+      for (const q of state.quotes) {
+        if (q && q.start && q.end && Number.isInteger(q.start.b) && Number.isInteger(q.end.b)) {
+          existingAnchors.add(anchorKey(q));
+        }
+      }
+      for (const q of quotes) {
+        if (!highlightFits(q, blockTexts)) { result.quotesMismatch++; continue; }
+        const key = anchorKey(q);
+        if (existingAnchors.has(key)) { result.quotesExisting++; continue; }
+        state.quotes.push({ id: uid(), ...q });
+        existingAnchors.add(key);
+        result.quotesAdded++;
         touched = true;
       }
     }

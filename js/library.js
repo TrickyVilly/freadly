@@ -1,8 +1,10 @@
 // Экран библиотеки: полка книг, импорт, поиск, удаление
 
-import { listBooks, listStates, deleteBook } from './db.js';
+import {
+  listBooks, listStates, deleteBook, listShelves, saveShelf, deleteShelf, updateBook,
+} from './db.js';
 import { importFiles, importSample } from './importer.js';
-import { icon, esc, toast, showBusy, confirmDialog, openSheet, plural } from './ui.js';
+import { icon, esc, toast, showBusy, confirmDialog, openSheet, plural, uid } from './ui.js';
 import {
   collectNotesBackup, saveNotesBackup, notesBackupFileName, importNotesFromFile,
 } from './backup.js';
@@ -66,9 +68,9 @@ function importRow(label, value, mod = '') {
 }
 
 function openImportResultSheet(r, theme) {
-  const added = r.highlightsAdded + r.bookmarksAdded;
-  const existed = r.highlightsExisting + r.bookmarksExisting;
-  const mismatched = r.highlightsMismatch + r.bookmarksMismatch;
+  const added = r.highlightsAdded + r.quotesAdded + r.bookmarksAdded;
+  const existed = r.highlightsExisting + r.quotesExisting + r.bookmarksExisting;
+  const mismatched = r.highlightsMismatch + r.quotesMismatch + r.bookmarksMismatch;
   const body = document.createElement('div');
   body.className = 'import-result';
 
@@ -79,7 +81,7 @@ function openImportResultSheet(r, theme) {
   } else if (added) {
     lead.textContent = 'Записи из файла добавлены в библиотеку.';
   } else if (r.missing.length) {
-    lead.textContent = 'В библиотеке нет книг, к которым относятся эти заметки и закладки.';
+    lead.textContent = 'В библиотеке нет книг, к которым относятся эти заметки, цитаты и закладки.';
   } else if (existed && mismatched) {
     lead.textContent = 'Новых записей нет: часть уже есть в библиотеке, часть не подошла к тексту книги.';
   } else if (existed) {
@@ -91,13 +93,16 @@ function openImportResultSheet(r, theme) {
 
   const rows = [];
   if (r.highlightsAdded) rows.push(importRow('Добавлено заметок и выделений', r.highlightsAdded, 'import-row--good'));
+  if (r.quotesAdded) rows.push(importRow('Добавлено цитат', r.quotesAdded, 'import-row--good'));
   if (r.bookmarksAdded) rows.push(importRow('Добавлено закладок', r.bookmarksAdded, 'import-row--good'));
   if (r.highlightsAdded && r.notesAdded && r.notesAdded !== r.highlightsAdded) {
     rows.push(importRow('В том числе с комментарием', r.notesAdded, 'import-row--muted'));
   }
   if (r.highlightsExisting) rows.push(importRow('Уже были: заметки и выделения', r.highlightsExisting, 'import-row--muted'));
+  if (r.quotesExisting) rows.push(importRow('Уже были: цитаты', r.quotesExisting, 'import-row--muted'));
   if (r.bookmarksExisting) rows.push(importRow('Уже были: закладки', r.bookmarksExisting, 'import-row--muted'));
   if (r.highlightsMismatch) rows.push(importRow('Не подошли к тексту: заметки и выделения', r.highlightsMismatch, 'import-row--muted'));
+  if (r.quotesMismatch) rows.push(importRow('Не подошли к тексту: цитаты', r.quotesMismatch, 'import-row--muted'));
   if (r.bookmarksMismatch) rows.push(importRow('Не подошли к тексту: закладки', r.bookmarksMismatch, 'import-row--muted'));
   if (r.invalidItems) rows.push(importRow('Повреждённых записей в файле', r.invalidItems, 'import-row--muted'));
   if (rows.length) {
@@ -107,13 +112,16 @@ function openImportResultSheet(r, theme) {
     body.append(box);
   }
 
-  if (r.highlightsMismatch || r.bookmarksMismatch) {
+  if (mismatched) {
     const note = document.createElement('p');
     note.className = 'import-note';
-    const what = r.highlightsMismatch && r.bookmarksMismatch
-      ? 'Заметки, выделения и закладки'
-      : r.highlightsMismatch ? 'Заметки и выделения' : 'Закладки';
-    note.textContent = `${what} не подошли к тексту найденной книги — скорее всего, это другое издание. Остальные записи импортированы.`;
+    const parts = [];
+    if (r.highlightsMismatch) parts.push('заметки и выделения');
+    if (r.quotesMismatch) parts.push('цитаты');
+    if (r.bookmarksMismatch) parts.push('закладки');
+    const what = parts.join(', ');
+    const sentence = what.charAt(0).toUpperCase() + what.slice(1);
+    note.textContent = `${sentence} не подошли к тексту найденной книги — скорее всего, это другое издание. Остальные записи импортированы.`;
     body.append(note);
   }
 
@@ -128,7 +136,7 @@ function openImportResultSheet(r, theme) {
       const name = m.title + (m.authors.length ? ` — ${m.authors.join(', ')}` : '');
       li.append(document.createTextNode(name));
       const sub = document.createElement('small');
-      sub.textContent = `заметок и выделений: ${m.highlights} · закладок: ${m.bookmarks}`;
+      sub.textContent = `заметок и выделений: ${m.highlights} · цитат: ${m.quotes || 0} · закладок: ${m.bookmarks}`;
       li.append(sub);
       ul.append(li);
     }
@@ -178,7 +186,7 @@ export async function mountLibrary(app, settings) {
           ${icon('search')}
           <input id="libSearch" type="search" placeholder="Поиск по названию или автору" autocomplete="off" enterkeyhint="search" aria-label="Поиск по библиотеке">
         </label>
-        <button type="button" class="icon-btn lib-notes-btn" id="libNotes" aria-label="Заметки и закладки: экспорт и импорт" title="Заметки и закладки">${icon('exchange')}</button>
+        <button type="button" class="icon-btn lib-notes-btn" id="libNotes" aria-label="Заметки, цитаты и закладки: экспорт и импорт" title="Заметки, цитаты и закладки">${icon('exchange')}</button>
       </div>
       <div id="shelfArea"></div>
     </main>
@@ -204,6 +212,8 @@ export async function mountLibrary(app, settings) {
   let books = [];
   let states = new Map();
   const coverUrls = new Map();
+  let shelves = [];
+  let activeShelf = 'all';
   let filter = '';
   let importing = false;
   let notesBusy = false;
@@ -212,6 +222,10 @@ export async function mountLibrary(app, settings) {
   let dragDepth = 0;
 
   /* ---------- Отрисовка ---------- */
+
+  function shelfCount(shelfId) {
+    return books.reduce((n, b) => n + ((b.shelfIds || []).includes(shelfId) ? 1 : 0), 0);
+  }
 
   function cardHtml(book) {
     const st = states.get(book.id);
@@ -225,8 +239,11 @@ export async function mountLibrary(app, settings) {
       : '';
     const author = authorLine(book);
     const searchIndex = `${book.title} ${author}`.toLowerCase();
+    const shelfIds = Array.isArray(book.shelfIds) ? book.shelfIds : [];
+    const onShelves = shelfIds.length > 0;
     return `
-      <article class="book-card" data-id="${book.id}" data-search="${esc(searchIndex)}">
+      <article class="book-card" data-id="${book.id}" data-search="${esc(searchIndex)}" data-shelves="${esc(shelfIds.join(' '))}">
+        <button type="button" class="book-shelf-btn${onShelves ? ' is-set' : ''}" aria-label="Полки для книги «${esc(book.title)}»" aria-pressed="${onShelves}" title="Полки">${icon('shelf')}</button>
         <button type="button" class="book-open" aria-label="Открыть книгу «${esc(book.title)}» — ${esc(author)}">
           <span class="cover">${cover}${progress}</span>
           <span class="book-meta">
@@ -236,6 +253,20 @@ export async function mountLibrary(app, settings) {
         </button>
         <button type="button" class="book-del" aria-label="Удалить книгу «${esc(book.title)}»" title="Удалить">${icon('trash')}</button>
       </article>`;
+  }
+
+  function shelfBarHtml() {
+    const chips = [];
+    const allOn = activeShelf === 'all';
+    chips.push(`<button type="button" class="shelf-chip${allOn ? ' is-active' : ''}" data-shelf-filter="all" aria-pressed="${allOn}"><span>Все</span><i>${books.length}</i></button>`);
+    for (const s of shelves) {
+      const on = activeShelf === s.id;
+      chips.push(`<button type="button" class="shelf-chip${on ? ' is-active' : ''}" data-shelf-filter="${esc(s.id)}" aria-pressed="${on}"><span>${esc(s.name)}</span><i>${shelfCount(s.id)}</i></button>`);
+    }
+    return `<div class="shelf-bar">
+      <nav class="shelf-chips" aria-label="Полки книг">${chips.join('')}</nav>
+      <button type="button" class="shelf-add" id="shelfAdd" aria-label="Создать полку или изменить полки" title="Полки">${icon('plus')}<span>Полка</span></button>
+    </div>`;
   }
 
   function renderAll() {
@@ -260,14 +291,18 @@ export async function mountLibrary(app, settings) {
     }
 
     const totalSize = books.reduce((sum, b) => sum + (b.fileSize || 0), 0);
-    subEl.textContent = `${pluralBooks(count)} · ${formatSize(totalSize)}`;
+    const active = activeShelf !== 'all' ? shelves.find((s) => s.id === activeShelf) : null;
+    subEl.textContent = active
+      ? `Полка «${active.name}» · ${pluralBooks(shelfCount(active.id))}`
+      : `${pluralBooks(count)} · ${formatSize(totalSize)}`;
 
-    areaEl.innerHTML = `<div class="shelf">${books.map(cardHtml).join('')}</div>
+    areaEl.innerHTML = `${shelfBarHtml()}
+      <div class="shelf">${books.map(cardHtml).join('')}</div>
       <div class="noresult" id="noResult" hidden>
-        <p>Ничего не найдено. Попробуйте изменить запрос.</p>
-        <button type="button" class="btn btn-secondary" data-action="reset">Сбросить поиск</button>
+        <p id="noResultText"></p>
+        <button type="button" class="btn btn-secondary" id="noResultBtn" data-action="reset">Сбросить поиск</button>
       </div>
-      <p class="lib-foot">${icon('lock')}<span>Книги, закладки и заметки хранятся только на этом устройстве</span></p>`;
+      <p class="lib-foot">${icon('lock')}<span>Книги, полки, заметки и цитаты хранятся только на этом устройстве</span></p>`;
     applyFilter();
   }
 
@@ -276,19 +311,45 @@ export async function mountLibrary(app, settings) {
     const q = filter.trim().toLowerCase();
     let visible = 0;
     areaEl.querySelectorAll('.book-card').forEach((card) => {
-      const match = !q || (card.dataset.search || '').includes(q);
+      const cardShelves = (card.dataset.shelves || '').split(' ').filter(Boolean);
+      const onShelf = activeShelf === 'all' || cardShelves.includes(activeShelf);
+      const match = onShelf && (!q || (card.dataset.search || '').includes(q));
       card.classList.toggle('is-hidden', !match);
       if (match) visible++;
     });
     const noRes = areaEl.querySelector('#noResult');
-    if (noRes) noRes.hidden = visible > 0;
+    if (!noRes) return;
+    noRes.hidden = visible > 0;
+    if (visible > 0) return;
+    const textEl = noRes.querySelector('#noResultText');
+    const btn = noRes.querySelector('#noResultBtn');
+    const active = activeShelf !== 'all' ? shelves.find((s) => s.id === activeShelf) : null;
+    if (q) {
+      textEl.textContent = active
+        ? `На полке «${active.name}» ничего не найдено. Попробуйте изменить запрос.`
+        : 'Ничего не найдено. Попробуйте изменить запрос.';
+      btn.dataset.action = 'reset';
+      btn.textContent = 'Сбросить поиск';
+    } else if (active) {
+      textEl.textContent = `На полке «${active.name}» пока нет книг. Нажмите на значок полки на карточке книги в разделе «Все», чтобы добавить её сюда.`;
+      btn.dataset.action = 'all';
+      btn.textContent = 'Показать все книги';
+    }
   }
 
   async function reload() {
-    const [bs, ss] = await Promise.all([listBooks(), listStates()]);
+    const [bs, ss, shs] = await Promise.all([listBooks(), listStates(), listShelves()]);
     if (destroyed) return;
     books = bs.sort((a, b) => (b.lastOpenedAt || 0) - (a.lastOpenedAt || 0) || (b.addedAt || 0) - (a.addedAt || 0));
     states = new Map(ss.map((s) => [s.bookId, s]));
+    shelves = shs
+      .filter((s) => s && typeof s === 'object' && s.id)
+      .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    const shelfIdSet = new Set(shelves.map((s) => s.id));
+    for (const b of books) {
+      b.shelfIds = Array.isArray(b.shelfIds) ? b.shelfIds.filter((id) => shelfIdSet.has(id)) : [];
+    }
+    if (activeShelf !== 'all' && !shelfIdSet.has(activeShelf)) activeShelf = 'all';
     // обложки
     const alive = new Set(books.map((b) => b.id));
     for (const [id, url] of coverUrls) {
@@ -311,7 +372,10 @@ export async function mountLibrary(app, settings) {
     try {
       const res = await importFiles(files);
       if (destroyed) return;
-      if (res.added.length) await reload();
+      if (res.added.length) {
+        if (activeShelf !== 'all') activeShelf = 'all';
+        await reload();
+      }
       const parts = [];
       if (res.added.length) {
         parts.push(res.added.length === 1 && !res.duplicates.length && !res.errors.length
@@ -342,6 +406,7 @@ export async function mountLibrary(app, settings) {
       const res = await importSample();
       if (destroyed) return;
       if (res.status === 'added') {
+        if (activeShelf !== 'all') activeShelf = 'all';
         await reload();
         toast('Пример книги добавлен в библиотеку');
         const openBtn = areaEl.querySelector(`.book-card[data-id="${res.book.id}"] .book-open`);
@@ -364,7 +429,7 @@ export async function mountLibrary(app, settings) {
     if (!book) return;
     const ok = await confirmDialog({
       title: 'Удалить книгу?',
-      message: `«${book.title}» будет удалена с устройства вместе с прогрессом чтения, закладками и заметками.`,
+      message: `«${book.title}» будет удалена с устройства вместе с прогрессом чтения, закладками, заметками и цитатами.`,
       confirmLabel: 'Удалить',
       cancelLabel: 'Отмена',
       danger: true,
@@ -400,14 +465,15 @@ export async function mountLibrary(app, settings) {
     if (destroyed) return;
 
     const { stats } = backup;
-    const total = stats.highlights + stats.bookmarks;
+    const total = stats.highlights + stats.quotes + stats.bookmarks;
     const native = isNativeApp();
     const body = document.createElement('div');
     body.className = 'backup-panel';
     body.innerHTML = `
-      <p class="backup-lead">Заметки, выделения и закладки можно сохранить в один файл и перенести в «Freadly» на другом устройстве. Книги в файл не входят — их добавляют отдельно.</p>
-      <div class="backup-stats">
+      <p class="backup-lead">Заметки, выделения, цитаты и закладки можно сохранить в один файл и перенести в «Freadly» на другом устройстве. Книги и полки в файл не входят — книги добавляют отдельно.</p>
+      <div class="backup-stats backup-stats--three">
         <div class="backup-stat"><span>Заметки и выделения</span><b>${stats.highlights}</b></div>
+        <div class="backup-stat"><span>Цитаты</span><b>${stats.quotes}</b></div>
         <div class="backup-stat"><span>Закладки</span><b>${stats.bookmarks}</b></div>
       </div>
       <div class="backup-actions">
@@ -416,7 +482,7 @@ export async function mountLibrary(app, settings) {
       </div>
       <p class="backup-hint">${total
         ? 'При импорте записи добавляются к уже существующим, совпадения не дублируются.'
-        : 'Экспортировать пока нечего: выделите текст в книге или поставьте закладку.'}</p>
+        : 'Экспортировать пока нечего: добавьте заметку или выделение, сохраните цитату или поставьте закладку.'}</p>
       ${native ? '<p class="backup-hint">На телефоне откроется меню «Поделиться» — сохраните файл в «Файлы», на Диск или отправьте себе.</p>' : ''}`;
     const sheet = openSheet({
       title: 'Заметки и закладки', theme: settings.theme, body, labelledBy: 'sheetTitleBackup',
@@ -438,7 +504,7 @@ export async function mountLibrary(app, settings) {
     const hide = showBusy('Готовлю файл…');
     try {
       const backup = await collectNotesBackup();
-      if (!backup.stats.highlights && !backup.stats.bookmarks) {
+      if (!backup.stats.highlights && !backup.stats.quotes && !backup.stats.bookmarks) {
         toast('Пока нечего экспортировать', { iconName: 'info' });
         return;
       }
@@ -485,6 +551,334 @@ export async function mountLibrary(app, settings) {
     openImportResultSheet(result, settings.theme);
   }
 
+  /* ---------- Полки: создание, назначение книг, переименование ---------- */
+
+  function shelfById(id) {
+    return shelves.find((s) => s.id === id) || null;
+  }
+
+  function normalizeShelfName(raw) {
+    return String(raw ?? '').replace(/\s+/g, ' ').trim();
+  }
+
+  async function createShelf(rawName) {
+    const name = normalizeShelfName(rawName);
+    if (!name) return { error: 'Введите название полки.' };
+    if (name.length > 40) return { error: 'Название полки — не длиннее 40 символов.' };
+    if (shelves.some((s) => s.name.toLowerCase() === name.toLowerCase())) {
+      return { error: 'Полка с таким названием уже есть.' };
+    }
+    const shelf = { id: uid(), name, createdAt: Date.now() };
+    try {
+      await saveShelf(shelf);
+    } catch (err) {
+      console.error('Не удалось сохранить полку:', err);
+      return { error: 'Не удалось сохранить полку. Попробуйте ещё раз.' };
+    }
+    shelves.push(shelf);
+    return { shelf };
+  }
+
+  async function renameShelf(id, rawName) {
+    const shelf = shelfById(id);
+    if (!shelf) return { error: 'Полка не найдена.' };
+    const name = normalizeShelfName(rawName);
+    if (!name) return { error: 'Введите название полки.' };
+    if (name.length > 40) return { error: 'Название полки — не длиннее 40 символов.' };
+    if (name === shelf.name) return { shelf };
+    if (shelves.some((s) => s.id !== id && s.name.toLowerCase() === name.toLowerCase())) {
+      return { error: 'Полка с таким названием уже есть.' };
+    }
+    const next = { ...shelf, name, updatedAt: Date.now() };
+    try {
+      await saveShelf(next);
+    } catch (err) {
+      console.error('Не удалось переименовать полку:', err);
+      return { error: 'Не удалось переименовать полку. Попробуйте ещё раз.' };
+    }
+    const i = shelves.findIndex((s) => s.id === id);
+    if (i >= 0) shelves[i] = next;
+    return { shelf: next };
+  }
+
+  async function handleDeleteShelf(id) {
+    const shelf = shelfById(id);
+    if (!shelf) return false;
+    const ok = await confirmDialog({
+      title: 'Удалить полку?',
+      message: `Книги останутся в библиотеке, но пропадут с полки «${shelf.name}». Заметки, цитаты и закладки не тронутся.`,
+      confirmLabel: 'Удалить',
+      cancelLabel: 'Отмена',
+      danger: true,
+      theme: settings.theme,
+    });
+    if (!ok || destroyed) return false;
+    try {
+      await deleteShelf(id);
+    } catch (err) {
+      console.error('Не удалось удалить полку:', err);
+      toast('Не удалось удалить полку', { iconName: 'alert' });
+      return false;
+    }
+    shelves = shelves.filter((s) => s.id !== id);
+    for (const b of books) {
+      if (Array.isArray(b.shelfIds)) b.shelfIds = b.shelfIds.filter((x) => x !== id);
+    }
+    if (activeShelf === id) activeShelf = 'all';
+    renderAll();
+    toast('Полка удалена', { iconName: 'trash', duration: 2000 });
+    return true;
+  }
+
+  function openShelvesManager() {
+    const body = document.createElement('div');
+    body.className = 'shelf-manager';
+    body.innerHTML = `
+      <p class="backup-lead">Создавайте полки и распределяйте по ним книги. Одна книга может быть на нескольких полках.</p>
+      <form class="shelf-form" data-shelf-form="create" novalidate>
+        <input type="text" class="shelf-input" name="name" maxlength="40" placeholder="Название новой полки" aria-label="Название новой полки" autocomplete="off" enterkeyhint="done">
+        <button type="submit" class="btn btn-primary">${icon('plus')}<span>Создать</span></button>
+      </form>
+      <p class="shelf-error" role="alert" hidden></p>
+      <div class="shelf-manage-list"></div>`;
+    const handle = openSheet({
+      title: 'Полки', theme: settings.theme, body, labelledBy: 'sheetTitleShelves',
+    });
+    const form = body.querySelector('[data-shelf-form="create"]');
+    const input = form.querySelector('.shelf-input');
+    const errEl = body.querySelector('.shelf-error');
+    const listEl = body.querySelector('.shelf-manage-list');
+    let editingId = null;
+
+    const showError = (msg) => {
+      errEl.textContent = msg || '';
+      errEl.hidden = !msg;
+    };
+
+    const renderList = () => {
+      if (!shelves.length) {
+        listEl.innerHTML = `<div class="shelf-empty">${icon('shelf')}<span>Полок пока нет. Придумайте название и нажмите «Создать» — потом книги можно будет добавить на полку с карточки в библиотеке.</span></div>`;
+        return;
+      }
+      listEl.innerHTML = shelves.map((s) => {
+        const n = shelfCount(s.id);
+        if (editingId === s.id) {
+          return `<div class="shelf-row is-editing" data-shelf-row="${esc(s.id)}">
+            <form class="shelf-rename" data-shelf-form="rename" data-id="${esc(s.id)}" novalidate>
+              <input type="text" class="shelf-input" name="name" maxlength="40" value="${esc(s.name)}" aria-label="Новое название полки" autocomplete="off" enterkeyhint="done">
+              <button type="submit" class="btn btn-primary btn-sm">${icon('check')}<span>Сохранить</span></button>
+              <button type="button" class="btn btn-secondary btn-sm" data-shelf-cancel="1">Отмена</button>
+            </form>
+          </div>`;
+        }
+        return `<div class="shelf-row" data-shelf-row="${esc(s.id)}">
+          <span class="shelf-row-icon" aria-hidden="true">${icon('shelf')}</span>
+          <span class="shelf-row-main">
+            <b class="shelf-row-name">${esc(s.name)}</b>
+            <small>${pluralBooks(n)}</small>
+          </span>
+          <button type="button" class="icon-btn" data-shelf-act="filter" aria-label="Показать полку «${esc(s.name)}»" title="Показать книги">${icon('bookOpen')}</button>
+          <button type="button" class="icon-btn" data-shelf-act="rename" aria-label="Переименовать полку «${esc(s.name)}»" title="Переименовать">${icon('notes')}</button>
+          <button type="button" class="icon-btn is-danger" data-shelf-act="delete" aria-label="Удалить полку «${esc(s.name)}»" title="Удалить">${icon('trash')}</button>
+        </div>`;
+      }).join('');
+    };
+
+    renderList();
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (handle.isClosed()) return;
+      const res = await createShelf(input.value);
+      if (handle.isClosed() || destroyed) return;
+      if (res.error) {
+        showError(res.error);
+        input.focus();
+        return;
+      }
+      input.value = '';
+      showError('');
+      renderList();
+      renderAll();
+      toast(`Полка «${res.shelf.name}» создана`, { iconName: 'check', duration: 2200 });
+      input.focus({ preventScroll: true });
+    });
+
+    input.addEventListener('input', () => { if (!errEl.hidden) showError(''); });
+
+    body.addEventListener('click', async (e) => {
+      const cancel = e.target.closest('[data-shelf-cancel]');
+      if (cancel) {
+        editingId = null;
+        showError('');
+        renderList();
+        return;
+      }
+      const actBtn = e.target.closest('[data-shelf-act]');
+      if (!actBtn) return;
+      const row = actBtn.closest('[data-shelf-row]');
+      const id = row ? row.dataset.shelfRow : '';
+      const shelf = shelfById(id);
+      if (!shelf) { renderList(); return; }
+      const act = actBtn.dataset.shelfAct;
+      if (act === 'rename') {
+        editingId = id;
+        showError('');
+        renderList();
+        const renameInput = listEl.querySelector('.shelf-rename .shelf-input');
+        if (renameInput) {
+          renameInput.focus({ preventScroll: true });
+          renameInput.select();
+        }
+      } else if (act === 'delete') {
+        const deleted = await handleDeleteShelf(id);
+        if (deleted && !handle.isClosed()) {
+          if (editingId === id) editingId = null;
+          renderList();
+        }
+      } else if (act === 'filter') {
+        activeShelf = id;
+        filter = '';
+        searchEl.value = '';
+        renderAll();
+        handle.close('filter');
+      }
+    });
+
+    body.addEventListener('submit', async (e) => {
+      const f = e.target.closest('[data-shelf-form="rename"]');
+      if (!f) return;
+      e.preventDefault();
+      if (handle.isClosed()) return;
+      const id = f.dataset.id;
+      const res = await renameShelf(id, f.querySelector('.shelf-input').value);
+      if (handle.isClosed() || destroyed) return;
+      if (res.error) {
+        showError(res.error);
+        const inp = f.querySelector('.shelf-input');
+        if (inp) inp.focus();
+        return;
+      }
+      editingId = null;
+      showError('');
+      renderList();
+      renderAll();
+      toast('Полка переименована', { iconName: 'check', duration: 2000 });
+    });
+
+    body.addEventListener('input', (e) => {
+      if (e.target.closest('.shelf-rename') && !errEl.hidden) showError('');
+    });
+  }
+
+  function openBookShelves(bookId) {
+    const findBook = () => books.find((b) => b.id === bookId) || null;
+    const initial = findBook();
+    if (!initial) return;
+
+    const body = document.createElement('div');
+    body.className = 'shelf-manager';
+    body.innerHTML = `
+      <p class="backup-lead">Отметьте полки для книги «<span class="shelf-book-name"></span>». Одна книга может быть на нескольких полках.</p>
+      <div class="shelf-toggle-list"></div>
+      <form class="shelf-form" data-shelf-form="create-one" novalidate>
+        <input type="text" class="shelf-input" name="name" maxlength="40" placeholder="Новая полка" aria-label="Название новой полки" autocomplete="off" enterkeyhint="done">
+        <button type="submit" class="btn btn-secondary">${icon('plus')}<span>Создать и добавить</span></button>
+      </form>
+      <p class="shelf-error" role="alert" hidden></p>`;
+    body.querySelector('.shelf-book-name').textContent = initial.title;
+    const handle = openSheet({
+      title: 'Полки книги', theme: settings.theme, body, labelledBy: 'sheetTitleBookShelves',
+    });
+    const listEl = body.querySelector('.shelf-toggle-list');
+    const form = body.querySelector('[data-shelf-form="create-one"]');
+    const input = form.querySelector('.shelf-input');
+    const errEl = body.querySelector('.shelf-error');
+
+    const showError = (msg) => {
+      errEl.textContent = msg || '';
+      errEl.hidden = !msg;
+    };
+
+    const renderToggles = () => {
+      const b = findBook();
+      if (!b) return;
+      const ids = Array.isArray(b.shelfIds) ? b.shelfIds : [];
+      if (!shelves.length) {
+        listEl.innerHTML = `<div class="shelf-empty">${icon('shelf')}<span>Полок пока нет. Создайте первую полку ниже — и книга сразу добавится на неё.</span></div>`;
+        return;
+      }
+      listEl.innerHTML = shelves.map((s) => {
+        const on = ids.includes(s.id);
+        return `<button type="button" class="shelf-toggle${on ? ' is-on' : ''}" data-shelf-toggle="${esc(s.id)}" aria-pressed="${on}">
+          <span class="shelf-check" aria-hidden="true">${icon('check')}</span>
+          <span class="shelf-toggle-name">${esc(s.name)}</span>
+          <span class="shelf-toggle-count">${shelfCount(s.id)}</span>
+        </button>`;
+      }).join('');
+    };
+
+    renderToggles();
+
+    listEl.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-shelf-toggle]');
+      if (!btn || btn.disabled) return;
+      const b = findBook();
+      if (!b) { handle.close('gone'); return; }
+      const id = btn.dataset.shelfToggle;
+      if (!shelfById(id)) { renderToggles(); return; }
+      const cur = Array.isArray(b.shelfIds) ? b.shelfIds : [];
+      const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+      btn.disabled = true;
+      try {
+        await updateBook(b.id, { shelfIds: next });
+      } catch (err) {
+        console.error('Не удалось изменить полки книги:', err);
+        btn.disabled = false;
+        toast('Не удалось изменить полки книги', { iconName: 'alert' });
+        return;
+      }
+      if (destroyed) return;
+      const fresh = findBook();
+      if (fresh) fresh.shelfIds = next;
+      renderToggles();
+      renderAll();
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (handle.isClosed()) return;
+      const res = await createShelf(input.value);
+      if (handle.isClosed() || destroyed) return;
+      if (res.error) {
+        showError(res.error);
+        input.focus();
+        return;
+      }
+      input.value = '';
+      showError('');
+      const b = findBook();
+      if (b) {
+        const cur = Array.isArray(b.shelfIds) ? b.shelfIds : [];
+        const next = cur.includes(res.shelf.id) ? cur : [...cur, res.shelf.id];
+        try {
+          await updateBook(b.id, { shelfIds: next });
+          b.shelfIds = next;
+        } catch (err) {
+          console.error('Не удалось добавить книгу на полку:', err);
+          toast('Полка создана, но книгу добавить на неё не удалось', { iconName: 'alert', duration: 3200 });
+        }
+      }
+      if (destroyed) return;
+      renderToggles();
+      renderAll();
+      toast(`Книга добавлена на полку «${res.shelf.name}»`, { iconName: 'shelf', duration: 2200 });
+      input.focus({ preventScroll: true });
+    });
+
+    input.addEventListener('input', () => { if (!errEl.hidden) showError(''); });
+  }
+
   /* ---------- События ---------- */
 
   root.addEventListener('click', (e) => {
@@ -494,6 +888,27 @@ export async function mountLibrary(app, settings) {
       if (act === 'add') fileInput.click();
       else if (act === 'sample') loadSample();
       else if (act === 'reset') { filter = ''; searchEl.value = ''; applyFilter(); searchEl.focus(); }
+      else if (act === 'all') { activeShelf = 'all'; renderAll(); }
+      return;
+    }
+    const chip = e.target.closest('[data-shelf-filter]');
+    if (chip) {
+      const id = chip.dataset.shelfFilter;
+      if (id === 'all' || shelfById(id)) {
+        if (activeShelf !== id) {
+          activeShelf = id;
+          renderAll();
+          const next = Array.from(areaEl.querySelectorAll('.shelf-chip')).find((c) => c.dataset.shelfFilter === id);
+          if (next) next.focus({ preventScroll: true });
+        }
+      }
+      return;
+    }
+    if (e.target.closest('#shelfAdd')) { openShelvesManager(); return; }
+    const shelfBtn = e.target.closest('.book-shelf-btn');
+    if (shelfBtn) {
+      const card = shelfBtn.closest('.book-card');
+      if (card) openBookShelves(card.dataset.id);
       return;
     }
     if (e.target.closest('#libAdd')) { fileInput.click(); return; }
