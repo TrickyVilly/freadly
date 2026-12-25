@@ -44,7 +44,7 @@
 /* ---------- Режим «Сдвиг»: горизонтальные страницы ---------- */
 .reader.slide-mode .reader-scroll {
   overflow-x: auto; overflow-y: hidden;
-  padding: calc(var(--safe-top) + 76px) var(--slide-side, 24px) calc(var(--safe-bottom) + 122px);
+  padding: calc(var(--safe-top) + 18px) var(--slide-side, 24px) calc(var(--safe-bottom) + 22px);
   scrollbar-width: none; -ms-overflow-style: none;
   overscroll-behavior: contain;
 }
@@ -56,7 +56,7 @@
   column-fill: auto;
 }
 .reader.slide-mode .fb2-figure img {
-  max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 250px);
+  max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 100px);
 }
 
 /* ---------- Типографика FB2 ---------- */
