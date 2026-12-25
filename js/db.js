@@ -108,6 +108,22 @@ export async function updateBook(id, patch) {
   await txDone(tx);
 }
 
+/** Сохраняет только запись книги (без файла) — для облачных книг до загрузки. */
+export async function putBook(book) {
+  const db = await openDb();
+  const tx = db.transaction('books', 'readwrite');
+  tx.objectStore('books').put(book);
+  await txDone(tx);
+}
+
+/** Сохраняет байты книги в хранилище files, не меняя запись books. */
+export async function putBookFile(id, data) {
+  const db = await openDb();
+  const tx = db.transaction('files', 'readwrite');
+  tx.objectStore('files').put({ id, data });
+  await txDone(tx);
+}
+
 export async function deleteBook(id) {
   const db = await openDb();
   const tx = db.transaction(['books', 'files', 'states'], 'readwrite');

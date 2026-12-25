@@ -39,7 +39,7 @@ function clamp01(v) {
   return Math.max(0, Math.min(1, v));
 }
 
-function cleanBookmark(raw) {
+export function cleanBookmark(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const block = intField(raw.block);
   if (block === null) return null;
@@ -60,7 +60,7 @@ function cleanPoint(p) {
   return b === null || o === null ? null : { b, o };
 }
 
-function cleanHighlight(raw) {
+export function cleanHighlight(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const start = cleanPoint(raw.start);
   const end = cleanPoint(raw.end);
@@ -84,7 +84,7 @@ function cleanHighlight(raw) {
   };
 }
 
-function cleanQuote(raw) {
+export function cleanQuote(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const start = cleanPoint(raw.start);
   const end = cleanPoint(raw.end);

@@ -32,8 +32,10 @@ PAPER = (243, 238, 228)
 PAPER_HEX = "#F3EEE4"
 ICON_BG_HEX = "#B6492A"  # акцентный терракотовый (фон адаптивной иконки)
 APP_NAME = "Freadly"
-VERSION_CODE = 3
-VERSION_NAME = "1.2.0"
+VERSION_CODE = 4
+VERSION_NAME = "1.3.0"
+OKHTTP_VERSION = "3.14.9"
+PLUGIN_SRC = os.path.join(ROOT, "native", "android", "WebDavPlugin.java")
 
 # Плотности: имя каталога -> множитель к mdpi (48dp = 48px).
 DENSITIES = [
@@ -196,6 +198,68 @@ def patch_gradle_properties():
     print("  android/gradle.properties: разрешён не-ASCII путь проекта")
 
 
+def patch_webdav_plugin():
+    """Копирует WebDAV-плагин, подключает OkHttp и регистрирует плагин в MainActivity."""
+    java_dir = os.path.join(ANDROID, "app", "src", "main", "java", "ru", "stranica", "reader")
+    os.makedirs(java_dir, exist_ok=True)
+    if not os.path.isfile(PLUGIN_SRC):
+        print("  ! native/android/WebDavPlugin.java не найден — WebDAV может не работать")
+        return
+    with io.open(PLUGIN_SRC, encoding="utf-8") as f:
+        plugin_text = f.read()
+    dst_path = os.path.join(java_dir, "WebDavPlugin.java")
+    old_text = None
+    if os.path.isfile(dst_path):
+        with io.open(dst_path, encoding="utf-8") as f:
+            old_text = f.read()
+    if old_text != plugin_text:
+        with io.open(dst_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(plugin_text)
+        print("  WebDavPlugin.java: скопирован")
+    else:
+        print("  WebDavPlugin.java уже на месте")
+
+    main_activity = os.path.join(java_dir, "MainActivity.java")
+    if os.path.isfile(main_activity):
+        with io.open(main_activity, encoding="utf-8") as f:
+            text = f.read()
+        if "registerPlugin(WebDavPlugin.class)" in text:
+            print("  MainActivity.java: WebDavPlugin уже зарегистрирован")
+        else:
+            new_text = re.sub(
+                r"(\n[ \t]*)super\.onCreate\(savedInstanceState\);",
+                r"\1registerPlugin(WebDavPlugin.class);\1super.onCreate(savedInstanceState);",
+                text,
+                count=1,
+            )
+            if new_text != text:
+                with io.open(main_activity, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(new_text)
+                print("  MainActivity.java: WebDavPlugin зарегистрирован")
+            else:
+                print("  ! MainActivity.java: не найдено super.onCreate(savedInstanceState) — зарегистрируйте WebDavPlugin вручную")
+    else:
+        print("  ! MainActivity.java не найден — WebDavPlugin не зарегистрирован")
+
+    gradle = os.path.join(ANDROID, "app", "build.gradle")
+    if os.path.isfile(gradle):
+        with io.open(gradle, encoding="utf-8") as f:
+            text = f.read()
+        if "com.squareup.okhttp3:okhttp" in text:
+            print("  android/app/build.gradle: OkHttp уже подключён")
+        else:
+            dep = f'    implementation "com.squareup.okhttp3:okhttp:{OKHTTP_VERSION}"\n'
+            new_text = re.sub(r"(dependencies\s*\{\s*\n)", lambda m: m.group(1) + dep, text, count=1)
+            if new_text != text:
+                with io.open(gradle, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(new_text)
+                print(f"  android/app/build.gradle: добавлен OkHttp {OKHTTP_VERSION}")
+            else:
+                print("  ! android/app/build.gradle: не найден блок dependencies — добавьте OkHttp вручную")
+    else:
+        print("  ! android/app/build.gradle не найден")
+
+
 def main():
     if not os.path.isdir(RES):
         raise SystemExit(
@@ -248,6 +312,9 @@ def main():
 
     print("Свойства Gradle:")
     patch_gradle_properties()
+
+    print("WebDAV (Яндекс Диск):")
+    patch_webdav_plugin()
 
     print(f"Готово: обновлено ресурсов — {steps}.")
 

@@ -32,14 +32,12 @@ function friendlyError(err) {
   return 'Не удалось прочитать файл. Возможно, он повреждён.';
 }
 
-async function addFromBuffer(buffer, fileName, existingHashes) {
+export async function analyzeBookBuffer(buffer, fileName) {
   const { parsed, source } = await readBook(buffer, fileName);
   const hash = await sha256(source.data);
-  if (existingHashes.has(hash)) return { status: 'duplicate', name: fileName };
   const now = Date.now();
   const m = parsed.meta;
-  const book = {
-    id: uid(),
+  const fields = {
     title: m.title,
     authors: m.authors || [],
     series: m.series || '',
@@ -53,10 +51,20 @@ async function addFromBuffer(buffer, fileName, existingHashes) {
     encoding: m.encoding || '',
     blocks: parsed.stats.blocks,
     chars: parsed.stats.chars,
-    addedAt: now,
+  };
+  return { parsed, source, hash, meta: m, fields, now };
+}
+
+async function addFromBuffer(buffer, fileName, existingHashes) {
+  const info = await analyzeBookBuffer(buffer, fileName);
+  if (existingHashes.has(info.hash)) return { status: 'duplicate', name: fileName };
+  const book = {
+    id: uid(),
+    ...info.fields,
+    addedAt: info.now,
     lastOpenedAt: 0,
   };
-  await addBook(book, source.data);
+  await addBook(book, info.source.data);
   return { status: 'added', book };
 }
 

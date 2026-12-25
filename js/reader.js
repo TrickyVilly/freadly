@@ -11,6 +11,7 @@ import {
   setActiveHighlight, setActiveQuote, escapeSelector,
 } from './highlights.js';
 import { shareText, copyText } from './share.js';
+import { resolveCloudBook, cloudErrorMessage } from './cloud.js';
 
 const THEME_LABELS = { light: 'Светлая', sepia: 'Сепия', dark: 'Тёмная', night: 'Ночь' };
 const LINE_OPTIONS = [
@@ -48,15 +49,34 @@ export async function mountReader(app, bookId, settings) {
   let book, bytes, stored, parsed;
   try {
     [book, bytes, stored] = await Promise.all([getBook(bookId), getBookFile(bookId), getState(bookId)]);
-    if (!book || !bytes) throw new Error('Книга не найдена в библиотеке.');
+    if (!book) throw new Error('Книга не найдена в библиотеке.');
+    if (book.cloud && book.cloud.path) {
+      const needDownload = !bytes;
+      if (needDownload || book.cloud.remoteChanged) {
+        const loadingP = app.querySelector('.reader-loading p');
+        if (loadingP) loadingP.textContent = needDownload ? 'Загружаю книгу с Диска…' : 'Обновляю книгу с Диска…';
+        const res = await resolveCloudBook(book, bytes, {
+          onStatus: (text) => {
+            const p = app.querySelector('.reader-loading p');
+            if (p) p.textContent = text;
+          },
+        });
+        book = res.book;
+        bytes = res.bytes;
+      }
+    }
+    if (!bytes) throw new Error('Книга не найдена в библиотеке.');
     parsed = await parseBook(bytes, book.fileName || book.title || '');
   } catch (err) {
     console.error('Не удалось открыть книгу:', err);
+    const msg = err && err.name === 'CloudError'
+      ? cloudErrorMessage(err)
+      : (err && err.name === 'Fb2Error' ? err.message : 'Файл книги не найден или повреждён.');
     app.innerHTML = `
       <div class="reader-loading">
         <div class="reader-error">
           <b>Не удалось открыть книгу</b>
-          <p>${esc(err && err.name === 'Fb2Error' ? err.message : 'Файл книги не найден или повреждён.')}</p>
+          <p>${esc(msg)}</p>
           <button type="button" class="btn btn-primary" id="readerErrBack">Вернуться в библиотеку</button>
         </div>
       </div>`;
@@ -76,7 +96,10 @@ export async function mountReader(app, bookId, settings) {
     bookmarks: Array.isArray(stored?.bookmarks) ? stored.bookmarks : [],
     highlights: Array.isArray(stored?.highlights) ? stored.highlights : [],
     quotes: Array.isArray(stored?.quotes) ? stored.quotes : [],
+    removed: stored?.removed && typeof stored.removed === 'object' ? stored.removed : {},
+    progressAt: Number.isFinite(stored?.progressAt) ? stored.progressAt : (Number.isFinite(stored?.updatedAt) ? stored.updatedAt : 0),
   };
+  let progressAt = state.progressAt;
 
   const meta = parsed.meta;
   const rawLang = String(meta.lang || '').trim();
@@ -248,6 +271,12 @@ export async function mountReader(app, bookId, settings) {
 
   let saveTimer = null;
 
+  function markRemoved(type, id) {
+    if (!state.removed || typeof state.removed !== 'object') state.removed = {};
+    if (!state.removed[type] || typeof state.removed[type] !== 'object') state.removed[type] = {};
+    state.removed[type][id] = Date.now();
+  }
+
   function snapshotState() {
     return {
       bookId,
@@ -257,6 +286,8 @@ export async function mountReader(app, bookId, settings) {
       bookmarks: state.bookmarks,
       highlights: state.highlights,
       quotes: state.quotes,
+      removed: state.removed,
+      progressAt,
     };
   }
 
@@ -301,7 +332,10 @@ export async function mountReader(app, bookId, settings) {
     scrollRaf = requestAnimationFrame(() => {
       scrollRaf = 0;
       updateView();
-      if (restored) scheduleSave();
+      if (restored) {
+        progressAt = Date.now();
+        scheduleSave();
+      }
       if (toolbarVisible) evaluateSelection();
     });
   }
@@ -399,6 +433,7 @@ export async function mountReader(app, bookId, settings) {
   function toggleBookmark() {
     const existing = state.bookmarks.find((b) => b.block === currentBlock);
     if (existing) {
+      markRemoved('bookmarks', existing.id);
       state.bookmarks = state.bookmarks.filter((b) => b.id !== existing.id);
       updateBookmarkBtn();
       persistNow();
@@ -414,8 +449,9 @@ export async function mountReader(app, bookId, settings) {
     }
     const snippet = plain(sourceEl).slice(0, 140);
     const chapter = chapterForBlock(currentBlock) || currentChapterTitle();
+    const created = Date.now();
     const bm = {
-      id: uid(), block: currentBlock, percent: currentPercent, chapter, snippet, createdAt: Date.now(),
+      id: uid(), block: currentBlock, percent: currentPercent, chapter, snippet, createdAt: created, updatedAt: created,
     };
     state.bookmarks.push(bm);
     updateBookmarkBtn();
@@ -470,6 +506,7 @@ export async function mountReader(app, bookId, settings) {
       const bm = state.bookmarks.find((b) => b.id === id);
       if (!bm) return;
       if (e.target.closest('[data-del]')) {
+        markRemoved('bookmarks', id);
         state.bookmarks = state.bookmarks.filter((b) => b.id !== id);
         persistNow();
         updateBookmarkBtn();
@@ -628,6 +665,7 @@ export async function mountReader(app, bookId, settings) {
         });
         if (!ok || sheet.isClosed()) return;
         closedByAction = true;
+        markRemoved('highlights', hl.id);
         state.highlights = state.highlights.filter((h) => h.id !== hl.id);
         dirty = true;
         sheet.close('delete');
@@ -758,6 +796,7 @@ export async function mountReader(app, bookId, settings) {
           theme: settings.theme,
         });
         if (!ok || sheet.isClosed()) return;
+        markRemoved('quotes', q.id);
         state.quotes = state.quotes.filter((x) => x.id !== q.id);
         applyHighlights(content, state.highlights, state.quotes);
         persistNow();
@@ -826,6 +865,7 @@ export async function mountReader(app, bookId, settings) {
           theme: settings.theme,
         });
         if (!ok || handle.isClosed()) return;
+        markRemoved('quotes', id);
         state.quotes = state.quotes.filter((x) => x.id !== id);
         applyHighlights(content, state.highlights, state.quotes);
         persistNow();
@@ -895,6 +935,7 @@ export async function mountReader(app, bookId, settings) {
           theme: settings.theme,
         });
         if (!ok || handle.isClosed()) return;
+        markRemoved('highlights', id);
         state.highlights = state.highlights.filter((h) => h.id !== id);
         applyHighlights(content, state.highlights, state.quotes);
         persistNow();

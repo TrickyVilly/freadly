@@ -9,6 +9,10 @@ import {
   collectNotesBackup, saveNotesBackup, notesBackupFileName, importNotesFromFile,
 } from './backup.js';
 import { isNativeApp } from './platform.js';
+import {
+  cloudAvailable, isCloudConfigured, syncCloud, cloudErrorMessage, recordShelfDeleted,
+} from './cloud.js';
+import { openCloudSheet } from './cloud-ui.js';
 
 const PALETTES = 6;
 
@@ -187,6 +191,7 @@ export async function mountLibrary(app, settings) {
           <input id="libSearch" type="search" placeholder="Поиск по названию или автору" autocomplete="off" enterkeyhint="search" aria-label="Поиск по библиотеке">
         </label>
         <button type="button" class="icon-btn lib-notes-btn" id="libNotes" aria-label="Заметки, цитаты и закладки: экспорт и импорт" title="Заметки, цитаты и закладки">${icon('exchange')}</button>
+        ${cloudAvailable() ? `<button type="button" class="icon-btn lib-cloud-btn" id="libCloud" aria-label="Яндекс Диск: книги и синхронизация" title="Яндекс Диск">${icon('cloud')}</button>` : ''}
       </div>
       <div id="shelfArea"></div>
     </main>
@@ -220,6 +225,11 @@ export async function mountLibrary(app, settings) {
   let destroyed = false;
   let veilEl = null;
   let dragDepth = 0;
+  let cloudTimer = null;
+  let cloudAutoTimer = null;
+  let cloudSyncing = false;
+  let cloudQueued = false;
+  let cloudErrorShown = false;
 
   /* ---------- Отрисовка ---------- */
 
@@ -237,15 +247,22 @@ export async function mountLibrary(app, settings) {
     const progress = pct > 0
       ? `<span class="cover-pct">${pct}%</span><span class="cover-progress"><i style="width:${pct}%"></i></span>`
       : '';
-    const author = authorLine(book);
+    const cloud = book.cloud && book.cloud.path ? book.cloud : null;
+    const cloudDownloaded = !!(cloud && cloud.downloadedAt);
+    const author = cloud && !cloudDownloaded && !(book.authors && book.authors.length)
+      ? 'На Диске · не скачана'
+      : authorLine(book);
     const searchIndex = `${book.title} ${author}`.toLowerCase();
     const shelfIds = Array.isArray(book.shelfIds) ? book.shelfIds : [];
     const onShelves = shelfIds.length > 0;
+    const cloudBadge = cloud
+      ? `<span class="cover-cloud" title="${cloudDownloaded ? 'С Яндекс Диска' : 'На Яндекс Диске — откроется после загрузки'}">${icon('cloud')}</span>`
+      : '';
     return `
-      <article class="book-card" data-id="${book.id}" data-search="${esc(searchIndex)}" data-shelves="${esc(shelfIds.join(' '))}">
+      <article class="book-card${cloud ? ' is-cloud' : ''}" data-id="${book.id}" data-search="${esc(searchIndex)}" data-shelves="${esc(shelfIds.join(' '))}">
         <button type="button" class="book-shelf-btn${onShelves ? ' is-set' : ''}" aria-label="Полки для книги «${esc(book.title)}»" aria-pressed="${onShelves}" title="Полки">${icon('shelf')}</button>
         <button type="button" class="book-open" aria-label="Открыть книгу «${esc(book.title)}» — ${esc(author)}">
-          <span class="cover">${cover}${progress}</span>
+          <span class="cover">${cover}${progress}${cloudBadge}</span>
           <span class="book-meta">
             <span class="book-title">${esc(book.title)}</span>
             <span class="book-author">${esc(author)}</span>
@@ -272,7 +289,7 @@ export async function mountLibrary(app, settings) {
   function renderAll() {
     if (destroyed) return;
     const count = books.length;
-    toolsEl.hidden = count === 0;
+    toolsEl.hidden = count === 0 && !cloudAvailable();
 
     if (count === 0) {
       subEl.textContent = 'Личная полка, которая всегда с вами';
@@ -363,6 +380,54 @@ export async function mountLibrary(app, settings) {
     renderAll();
   }
 
+  /* ---------- Облако (Яндекс Диск по WebDAV) ---------- */
+
+  function setCloudBusy(on) {
+    const btn = root.querySelector('#libCloud');
+    if (!btn) return;
+    btn.classList.toggle('is-syncing', !!on);
+    btn.disabled = !!on;
+  }
+
+  async function runCloudSync({ silent = true } = {}) {
+    if (destroyed) return null;
+    if (cloudSyncing) { cloudQueued = true; return null; }
+    if (!cloudAvailable() || !isCloudConfigured()) return null;
+    cloudSyncing = true;
+    setCloudBusy(true);
+    try {
+      const report = await syncCloud();
+      if (destroyed) return report;
+      if (report && report.changed) await reload();
+      if (!silent) toast('Синхронизация завершена', { iconName: 'cloud', duration: 2200 });
+      return report;
+    } catch (err) {
+      console.warn('Синхронизация с Яндекс Диском:', err);
+      if (!destroyed && silent && !cloudErrorShown) {
+        cloudErrorShown = true;
+        toast(cloudErrorMessage(err), { iconName: 'alert', duration: 3800 });
+      }
+      return null;
+    } finally {
+      cloudSyncing = false;
+      if (!destroyed) setCloudBusy(false);
+      if (cloudQueued && !destroyed) {
+        cloudQueued = false;
+        scheduleCloudSync();
+      }
+    }
+  }
+
+  function scheduleCloudSync() {
+    if (destroyed) return;
+    if (!cloudAvailable() || !isCloudConfigured()) return;
+    if (cloudTimer) clearTimeout(cloudTimer);
+    cloudTimer = setTimeout(() => {
+      cloudTimer = null;
+      runCloudSync({ silent: true });
+    }, 1200);
+  }
+
   /* ---------- Импорт ---------- */
 
   async function doImport(files) {
@@ -427,9 +492,12 @@ export async function mountLibrary(app, settings) {
   async function handleDelete(id) {
     const book = books.find((b) => b.id === id);
     if (!book) return;
+    const isCloudBook = !!(book.cloud && book.cloud.path);
     const ok = await confirmDialog({
       title: 'Удалить книгу?',
-      message: `«${book.title}» будет удалена с устройства вместе с прогрессом чтения, закладками, заметками и цитатами.`,
+      message: isCloudBook
+        ? `«${book.title}» будет удалена с устройства. Файл на Яндекс Диске останется — при следующей синхронизации книга снова появится на полке, а заметки, цитаты и прогресс восстановятся из облака.`
+        : `«${book.title}» будет удалена с устройства вместе с прогрессом чтения, закладками, заметками и цитатами.`,
       confirmLabel: 'Удалить',
       cancelLabel: 'Отмена',
       danger: true,
@@ -548,6 +616,7 @@ export async function mountLibrary(app, settings) {
     if (destroyed) return;
     await reload();
     if (destroyed) return;
+    scheduleCloudSync();
     openImportResultSheet(result, settings.theme);
   }
 
@@ -568,7 +637,8 @@ export async function mountLibrary(app, settings) {
     if (shelves.some((s) => s.name.toLowerCase() === name.toLowerCase())) {
       return { error: 'Полка с таким названием уже есть.' };
     }
-    const shelf = { id: uid(), name, createdAt: Date.now() };
+    const now = Date.now();
+    const shelf = { id: uid(), name, createdAt: now, updatedAt: now };
     try {
       await saveShelf(shelf);
     } catch (err) {
@@ -576,6 +646,7 @@ export async function mountLibrary(app, settings) {
       return { error: 'Не удалось сохранить полку. Попробуйте ещё раз.' };
     }
     shelves.push(shelf);
+    scheduleCloudSync();
     return { shelf };
   }
 
@@ -598,6 +669,7 @@ export async function mountLibrary(app, settings) {
     }
     const i = shelves.findIndex((s) => s.id === id);
     if (i >= 0) shelves[i] = next;
+    scheduleCloudSync();
     return { shelf: next };
   }
 
@@ -620,12 +692,14 @@ export async function mountLibrary(app, settings) {
       toast('Не удалось удалить полку', { iconName: 'alert' });
       return false;
     }
+    recordShelfDeleted(id);
     shelves = shelves.filter((s) => s.id !== id);
     for (const b of books) {
       if (Array.isArray(b.shelfIds)) b.shelfIds = b.shelfIds.filter((x) => x !== id);
     }
     if (activeShelf === id) activeShelf = 'all';
     renderAll();
+    scheduleCloudSync();
     toast('Полка удалена', { iconName: 'trash', duration: 2000 });
     return true;
   }
@@ -830,8 +904,9 @@ export async function mountLibrary(app, settings) {
       const cur = Array.isArray(b.shelfIds) ? b.shelfIds : [];
       const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
       btn.disabled = true;
+      const stamp = Date.now();
       try {
-        await updateBook(b.id, { shelfIds: next });
+        await updateBook(b.id, { shelfIds: next, shelfIdsAt: stamp });
       } catch (err) {
         console.error('Не удалось изменить полки книги:', err);
         btn.disabled = false;
@@ -840,9 +915,10 @@ export async function mountLibrary(app, settings) {
       }
       if (destroyed) return;
       const fresh = findBook();
-      if (fresh) fresh.shelfIds = next;
+      if (fresh) { fresh.shelfIds = next; fresh.shelfIdsAt = stamp; }
       renderToggles();
       renderAll();
+      scheduleCloudSync();
     });
 
     form.addEventListener('submit', async (e) => {
@@ -861,9 +937,11 @@ export async function mountLibrary(app, settings) {
       if (b) {
         const cur = Array.isArray(b.shelfIds) ? b.shelfIds : [];
         const next = cur.includes(res.shelf.id) ? cur : [...cur, res.shelf.id];
+        const stamp = Date.now();
         try {
-          await updateBook(b.id, { shelfIds: next });
+          await updateBook(b.id, { shelfIds: next, shelfIdsAt: stamp });
           b.shelfIds = next;
+          b.shelfIdsAt = stamp;
         } catch (err) {
           console.error('Не удалось добавить книгу на полку:', err);
           toast('Полка создана, но книгу добавить на неё не удалось', { iconName: 'alert', duration: 3200 });
@@ -872,6 +950,7 @@ export async function mountLibrary(app, settings) {
       if (destroyed) return;
       renderToggles();
       renderAll();
+      scheduleCloudSync();
       toast(`Книга добавлена на полку «${res.shelf.name}»`, { iconName: 'shelf', duration: 2200 });
       input.focus({ preventScroll: true });
     });
@@ -913,6 +992,16 @@ export async function mountLibrary(app, settings) {
     }
     if (e.target.closest('#libAdd')) { fileInput.click(); return; }
     if (e.target.closest('#libNotes')) { openNotesSheet(); return; }
+    if (e.target.closest('#libCloud')) {
+      openCloudSheet({
+        theme: settings.theme,
+        onLibraryChanged: async () => {
+          if (destroyed) return;
+          await reload();
+        },
+      });
+      return;
+    }
     const del = e.target.closest('.book-del');
     if (del) {
       const card = del.closest('.book-card');
@@ -992,8 +1081,17 @@ export async function mountLibrary(app, settings) {
 
   await reload();
 
+  if (cloudAvailable() && isCloudConfigured()) {
+    cloudAutoTimer = setTimeout(() => {
+      cloudAutoTimer = null;
+      runCloudSync({ silent: true });
+    }, 500);
+  }
+
   return function cleanup() {
     destroyed = true;
+    if (cloudTimer) { clearTimeout(cloudTimer); cloudTimer = null; }
+    if (cloudAutoTimer) { clearTimeout(cloudAutoTimer); cloudAutoTimer = null; }
     hideVeil();
     window.removeEventListener('dragenter', onDragEnter);
     window.removeEventListener('dragover', onDragOver);

@@ -2,9 +2,11 @@
 // Собирается esbuild в www/js/native-bridge.js и загружается только внутри приложения.
 // В обычном браузере (PWA) файл не используется.
 
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+
+const WebDav = registerPlugin('WebDav');
 
 if (Capacitor.isNativePlatform()) {
   const safeFileName = (name) => {
@@ -62,6 +64,21 @@ if (Capacitor.isNativePlatform()) {
         if (/cancel/i.test(msg)) return { canceled: true };
         throw err;
       }
+    },
+
+    /**
+     * Запрос к WebDAV (PROPFIND, GET, PUT, MKCOL и т.п.) в обход CORS WebView.
+     * Заголовки (включая Authorization) и тело передаются как есть.
+     * @returns {Promise<{status: number, headers: object, body: string}>}
+     */
+    async webdav(options = {}) {
+      return WebDav.request({
+        url: String(options.url || ''),
+        method: String(options.method || 'GET').toUpperCase(),
+        headers: options.headers || {},
+        body: options.body == null ? null : String(options.body),
+        responseType: options.responseType === 'base64' ? 'base64' : 'text',
+      });
     },
   };
 }
