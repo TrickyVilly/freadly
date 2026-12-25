@@ -1390,13 +1390,75 @@ export async function mountReader(app, bookId, settings) {
     if (t && t.tagName === 'IMG') t.remove();
   }, true);
 
+  let slideTap = null;
+  let suppressSlideClick = null;
+
+  function slideEdgeAt(x) {
+    const w = window.innerWidth || scrollEl.clientWidth || 0;
+    if (!w) return 0;
+    const zone = Math.max(44, Math.min(88, w * 0.18));
+    if (x <= zone) return -1;
+    if (x >= w - zone) return 1;
+    return 0;
+  }
+
+  function canTapSlide() {
+    if (!isSlide() || !restored || destroyed) return false;
+    if (hasOverlay() || toolbarVisible) return false;
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && String(sel).trim()) return false;
+    return true;
+  }
+
+  function onSlidePointerDown(e) {
+    if (e.pointerType !== 'touch' || e.isPrimary === false) return;
+    slideTap = null;
+    if (!canTapSlide()) return;
+    const edge = slideEdgeAt(e.clientX);
+    if (!edge) return;
+    const target = e.target;
+    if (target && target.closest && target.closest('a, mark.hl, mark.qt, button, input, textarea, select, [contenteditable="true"]')) return;
+    slideTap = {
+      id: e.pointerId, x: e.clientX, y: e.clientY, edge,
+      left: scrollEl.scrollLeft, t: performance.now(),
+    };
+  }
+
+  function onSlidePointerUp(e) {
+    const tap = slideTap;
+    if (!tap || tap.id !== e.pointerId) return;
+    slideTap = null;
+    if (!canTapSlide()) return;
+    if (performance.now() - tap.t > 600) return;
+    if (Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 14) return;
+    if (Math.abs(scrollEl.scrollLeft - tap.left) > 4) return;
+    const edge = slideEdgeAt(e.clientX) || tap.edge;
+    if (!edge) return;
+    // Подавляем только тот click, который браузер сгенерирует от этого же касания,
+    // чтобы не мешать следующему тапу по центру (он должен скрывать/показывать панели).
+    suppressSlideClick = { x: e.clientX, y: e.clientY, t: Date.now() };
+    slideTurn(edge);
+  }
+
+  function onSlidePointerCancel(e) {
+    if (slideTap && slideTap.id === e.pointerId) slideTap = null;
+  }
+
   scrollEl.addEventListener('click', (e) => {
+    const sup = suppressSlideClick;
+    if (sup) {
+      suppressSlideClick = null;
+      if (Date.now() - sup.t < 900 && Math.abs(e.clientX - sup.x) <= 20 && Math.abs(e.clientY - sup.y) <= 20) return;
+    }
     if (e.target.closest('a, mark.hl, mark.qt')) return;
     if (Date.now() < suppressClickUntil) return;
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed && String(sel).trim()) return;
     setChrome(!chromeOn);
   });
+  scrollEl.addEventListener('pointerdown', onSlidePointerDown, { passive: true });
+  window.addEventListener('pointerup', onSlidePointerUp, { passive: true });
+  window.addEventListener('pointercancel', onSlidePointerCancel, { passive: true });
 
   let wheelAcc = 0;
   let wheelAt = 0;
@@ -1511,6 +1573,9 @@ export async function mountReader(app, bookId, settings) {
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('resize', onResize);
     scrollEl.removeEventListener('wheel', onWheel);
+    scrollEl.removeEventListener('pointerdown', onSlidePointerDown);
+    window.removeEventListener('pointerup', onSlidePointerUp);
+    window.removeEventListener('pointercancel', onSlidePointerCancel);
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('pagehide', onPageHide);
     if (ro) ro.disconnect();

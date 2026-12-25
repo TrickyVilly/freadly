@@ -1,7 +1,7 @@
 // Экран библиотеки: полка книг, импорт, поиск, удаление
 
 import {
-  listBooks, listStates, deleteBook, listShelves, saveShelf, deleteShelf, updateBook,
+  listBooks, listBookFileIds, listStates, deleteBook, listShelves, saveShelf, deleteShelf, updateBook,
 } from './db.js';
 import { importFiles, importSample } from './importer.js';
 import { icon, esc, toast, showBusy, confirmDialog, openSheet, plural, uid } from './ui.js';
@@ -219,6 +219,7 @@ export async function mountLibrary(app, settings) {
   let shelves = [];
   let activeShelf = 'all';
   let filter = '';
+  let fileIds = new Set();
   let importing = false;
   let notesBusy = false;
   let destroyed = false;
@@ -243,9 +244,14 @@ export async function mountLibrary(app, settings) {
     return books.reduce((n, b) => n + (b.cloud && b.cloud.path ? 1 : 0), 0);
   }
 
+  function deviceBookCount() {
+    return books.reduce((n, b) => n + (fileIds.has(b.id) ? 1 : 0), 0);
+  }
+
   function cardHtml(book) {
     const st = states.get(book.id);
     const pct = st ? Math.round(Math.max(0, Math.min(1, st.percent || 0)) * 100) : 0;
+    const onDevice = fileIds.has(book.id);
     const cloud = book.cloud && book.cloud.path ? book.cloud : null;
     const cloudDownloaded = !!(cloud && cloud.downloadedAt);
     const cloudPending = !!(cloud && !cloudDownloaded && !cloud.metaAt);
@@ -270,7 +276,7 @@ export async function mountLibrary(app, settings) {
       ? `<button type="button" class="book-offload-btn" aria-label="Оставить книгу «${esc(book.title)}» только в облаке" title="Оставить только в облаке">${icon('cloudUp')}</button>`
       : '';
     return `
-      <article class="book-card${cloud ? ' is-cloud' : ''}" data-id="${book.id}" data-cloud="${cloud ? '1' : '0'}" data-search="${esc(searchIndex)}" data-shelves="${esc(shelfIds.join(' '))}">
+      <article class="book-card${cloud ? ' is-cloud' : ''}" data-id="${book.id}" data-cloud="${cloud ? '1' : '0'}" data-device="${onDevice ? '1' : '0'}" data-search="${esc(searchIndex)}" data-shelves="${esc(shelfIds.join(' '))}">
         <button type="button" class="book-shelf-btn${onShelves ? ' is-set' : ''}" aria-label="Полки для книги «${esc(book.title)}»" aria-pressed="${onShelves}" title="Полки">${icon('shelf')}</button>
         <button type="button" class="book-open" aria-label="Открыть книгу «${esc(book.title)}» — ${esc(author)}">
           <span class="cover">${cover}${progress}${cloudBadge}</span>
@@ -288,6 +294,8 @@ export async function mountLibrary(app, settings) {
     const chips = [];
     const allOn = activeShelf === 'all';
     chips.push(`<button type="button" class="shelf-chip${allOn ? ' is-active' : ''}" data-shelf-filter="all" aria-pressed="${allOn}"><span>Все</span><i>${books.length}</i></button>`);
+    const deviceOn = activeShelf === 'device';
+    chips.push(`<button type="button" class="shelf-chip shelf-chip--device${deviceOn ? ' is-active' : ''}" data-shelf-filter="device" aria-pressed="${deviceOn}" title="Книги, сохранённые на этом устройстве">${icon('device')}<span>На устройстве</span><i>${deviceBookCount()}</i></button>`);
     const cloudCount = cloudBookCount();
     if (cloudCount > 0) {
       const cloudOn = activeShelf === 'cloud';
@@ -326,9 +334,12 @@ export async function mountLibrary(app, settings) {
 
     const totalSize = books.reduce((sum, b) => sum + (b.fileSize || 0), 0);
     const onCloudShelf = activeShelf === 'cloud';
-    const active = activeShelf !== 'all' && !onCloudShelf ? shelves.find((s) => s.id === activeShelf) : null;
+    const onDeviceShelf = activeShelf === 'device';
+    const active = activeShelf !== 'all' && !onCloudShelf && !onDeviceShelf ? shelves.find((s) => s.id === activeShelf) : null;
     if (onCloudShelf) {
       subEl.textContent = `Полка «Облако» · ${pluralBooks(cloudBookCount())}`;
+    } else if (onDeviceShelf) {
+      subEl.textContent = `Полка «На устройстве» · ${pluralBooks(deviceBookCount())}`;
     } else if (active) {
       subEl.textContent = `Полка «${active.name}» · ${pluralBooks(shelfCount(active.id))}`;
     } else {
@@ -352,7 +363,9 @@ export async function mountLibrary(app, settings) {
     areaEl.querySelectorAll('.book-card').forEach((card) => {
       const cardShelves = (card.dataset.shelves || '').split(' ').filter(Boolean);
       const onShelf = activeShelf === 'all'
-        || (activeShelf === 'cloud' ? card.dataset.cloud === '1' : cardShelves.includes(activeShelf));
+        || (activeShelf === 'cloud' ? card.dataset.cloud === '1'
+          : activeShelf === 'device' ? card.dataset.device === '1'
+            : cardShelves.includes(activeShelf));
       const match = onShelf && (!q || (card.dataset.search || '').includes(q));
       card.classList.toggle('is-hidden', !match);
       if (match) visible++;
@@ -363,7 +376,7 @@ export async function mountLibrary(app, settings) {
     if (visible > 0) return;
     const textEl = noRes.querySelector('#noResultText');
     const btn = noRes.querySelector('#noResultBtn');
-    const active = activeShelf !== 'all' && activeShelf !== 'cloud'
+    const active = activeShelf !== 'all' && activeShelf !== 'cloud' && activeShelf !== 'device'
       ? shelves.find((s) => s.id === activeShelf)
       : null;
     if (q) {
@@ -380,14 +393,19 @@ export async function mountLibrary(app, settings) {
       textEl.textContent = 'В облаке пока нет книг. Добавьте книги в папку на Яндекс Диске и запустите синхронизацию.';
       btn.dataset.action = 'all';
       btn.textContent = 'Показать все книги';
+    } else if (activeShelf === 'device') {
+      textEl.textContent = 'На устройстве пока нет книг. Добавьте книгу или скачайте облачную книгу, чтобы читать её офлайн.';
+      btn.dataset.action = 'all';
+      btn.textContent = 'Показать все книги';
     }
   }
 
   async function reload() {
-    const [bs, ss, shs] = await Promise.all([listBooks(), listStates(), listShelves()]);
+    const [bs, ss, shs, fids] = await Promise.all([listBooks(), listStates(), listShelves(), listBookFileIds()]);
     if (destroyed) return;
     books = bs.sort((a, b) => (b.lastOpenedAt || 0) - (a.lastOpenedAt || 0) || (b.addedAt || 0) - (a.addedAt || 0));
     states = new Map(ss.map((s) => [s.bookId, s]));
+    fileIds = new Set(Array.isArray(fids) ? fids : []);
     shelves = shs
       .filter((s) => s && typeof s === 'object' && s.id)
       .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
@@ -397,7 +415,7 @@ export async function mountLibrary(app, settings) {
     }
     if (activeShelf === 'cloud') {
       if (!cloudBookCount()) activeShelf = 'all';
-    } else if (activeShelf !== 'all' && !shelfIdSet.has(activeShelf)) {
+    } else if (activeShelf !== 'all' && activeShelf !== 'device' && !shelfIdSet.has(activeShelf)) {
       activeShelf = 'all';
     }
     // обложки
@@ -586,6 +604,7 @@ export async function mountLibrary(app, settings) {
       if (destroyed) return;
       const i = books.findIndex((b) => b.id === id);
       if (i >= 0) books[i] = { ...books[i], cloud: res.cloud };
+      fileIds.delete(id);
       renderAll();
       toast('Книга оставлена только в облаке', { iconName: 'cloudUp', duration: 3000 });
     } catch (err) {
@@ -619,6 +638,7 @@ export async function mountLibrary(app, settings) {
     if (coverUrls.has(id)) { URL.revokeObjectURL(coverUrls.get(id)); coverUrls.delete(id); }
     books = books.filter((b) => b.id !== id);
     states.delete(id);
+    fileIds.delete(id);
     if (activeShelf === 'cloud' && !cloudBookCount()) activeShelf = 'all';
     renderAll();
     toast('Книга удалена', { iconName: 'trash' });
@@ -1079,7 +1099,7 @@ export async function mountLibrary(app, settings) {
     const chip = e.target.closest('[data-shelf-filter]');
     if (chip) {
       const id = chip.dataset.shelfFilter;
-      if (id === 'all' || id === 'cloud' || shelfById(id)) {
+      if (id === 'all' || id === 'cloud' || id === 'device' || shelfById(id)) {
         if (activeShelf !== id) {
           activeShelf = id;
           renderAll();

@@ -48,6 +48,12 @@ export async function listBooks() {
   return reqPromise(db.transaction('books', 'readonly').objectStore('books').getAll());
 }
 
+/** Идентификаторы книг, файлы которых реально сохранены на устройстве. */
+export async function listBookFileIds() {
+  const db = await openDb();
+  return reqPromise(db.transaction('files', 'readonly').objectStore('files').getAllKeys());
+}
+
 export async function listStates() {
   const db = await openDb();
   return reqPromise(db.transaction('states', 'readonly').objectStore('states').getAll());
