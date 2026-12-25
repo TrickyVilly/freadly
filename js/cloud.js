@@ -4,7 +4,7 @@
 
 import {
   listBooks, listStates, listShelves, saveState, updateBook, putBook, putBookFile, deleteBook,
-  saveShelf, deleteShelf,
+  saveShelf, deleteShelf, getBook, clearBookFile,
 } from './db.js';
 import { analyzeBookBuffer } from './importer.js';
 import { cleanBookmark, cleanHighlight, cleanQuote } from './backup.js';
@@ -114,6 +114,25 @@ function titleFromFileName(name) {
 
 function isBookFile(name) {
   return /\.(fb2|epub|zip)$/i.test(String(name || ''));
+}
+
+const META_RETRY_MS = 6 * 60 * 60 * 1000;
+
+function cloudSignature(cloud) {
+  return `${(cloud && cloud.etag) || ''}|${Number(cloud && cloud.size) || 0}|${(cloud && cloud.modified) || ''}`;
+}
+
+/** Нужно ли подтянуть название, автора и обложку облачной книги, не сохраняя её файл на устройстве. */
+function needsCloudMetadata(book) {
+  const c = book && book.cloud;
+  if (!c || !c.path) return false;
+  // Скачанные книги уже имеют сведения и обложку; обновление придёт при открытии.
+  if (c.downloadedAt) return false;
+  const sig = cloudSignature(c);
+  if (c.metaAt) return c.metaSig !== sig;
+  // Книги, скачанные до появления фоновой загрузки сведений, уже имеют название, автора и обложку.
+  if (c.metaFailedKey === sig && Number(c.metaFailedAt) > 0 && Date.now() - Number(c.metaFailedAt) < META_RETRY_MS) return false;
+  return true;
 }
 
 /* ---------- Настройки и метаданные (только на устройстве) ---------- */
@@ -567,11 +586,150 @@ export async function resolveCloudBook(book, bytes, { onStatus } = {}) {
     localSize: cloud.size || info.fields.fileSize || buffer.byteLength,
     localModified: cloud.modified || '',
     remoteChanged: false,
+    metaAt: now,
+    metaSig: cloudSignature(cloud),
+    metaFailedAt: 0,
+    metaFailedKey: '',
   };
   const patch = { ...info.fields, cloud: newCloud };
   await putBookFile(book.id, info.source.data);
   await updateBook(book.id, patch);
   return { book: { ...book, ...patch }, bytes: info.source.data };
+}
+
+/** Убирает скачанный файл облачной книги с устройства, оставляя карточку, заметки и полки. */
+export async function offloadCloudBook(bookId) {
+  const book = await getBook(bookId);
+  if (!book) throw new CloudError('Книга не найдена.', 'notfound');
+  const c = book.cloud;
+  if (!c || !c.path) throw new CloudError('Эта книга не из облака.', 'notcloud');
+  if (!c.downloadedAt) return { book, cloud: c };
+  const now = Date.now();
+  // Для книги, скачанной до появления metaAt, запоминаем, какая версия файла была на устройстве.
+  const localSig = c.metaAt
+    ? c.metaSig
+    : cloudSignature({ etag: c.localEtag || c.etag, size: c.localSize || c.size, modified: c.localModified || c.modified });
+  const nextCloud = {
+    ...c,
+    downloadedAt: 0,
+    localEtag: '',
+    localSize: 0,
+    localModified: '',
+    remoteChanged: false,
+    offloadedAt: now,
+    metaAt: c.metaAt || c.downloadedAt || now,
+    metaSig: localSig,
+    metaFailedAt: 0,
+    metaFailedKey: '',
+  };
+  await clearBookFile(bookId, nextCloud);
+  return { book: { ...book, cloud: nextCloud }, cloud: nextCloud };
+}
+
+async function markCloudMetaFailed(bookId, snapshotCloud) {
+  try {
+    const fresh = await getBook(bookId);
+    if (!fresh || !fresh.cloud || fresh.cloud.path !== snapshotCloud.path) return;
+    await updateBook(bookId, {
+      cloud: { ...fresh.cloud, metaFailedAt: Date.now(), metaFailedKey: cloudSignature(snapshotCloud) },
+    });
+  } catch { /* не критично: попробуем в следующий раз */ }
+}
+
+/**
+ * В фоне скачивает ещё не сохранённые на устройстве облачные книги, чтобы взять из них
+ * название, автора и обложку. Байты книг при этом не сохраняются.
+ */
+export async function prefetchCloudMetadata({
+  limit = 0, shouldStop = null, onBookUpdated = null, onProgress = null,
+} = {}) {
+  const cfg = loadCloudConfig();
+  if (!isCloudConfigured(cfg)) return { skipped: true, total: 0, updated: 0, failed: 0, remaining: 0 };
+  const books = await listBooks();
+  const candidates = books.filter(needsCloudMetadata).sort((a, b) => (
+    (Number(a.cloud.size) || 0) - (Number(b.cloud.size) || 0)
+    || String(a.title || '').localeCompare(String(b.title || ''), 'ru')
+  ));
+  const total = candidates.length;
+  let processed = 0;
+  let updated = 0;
+  let failed = 0;
+  for (const candidate of candidates) {
+    if (typeof shouldStop === 'function' && shouldStop()) break;
+    if (limit > 0 && processed >= limit) break;
+    processed++;
+    const snapCloud = { ...candidate.cloud };
+    if (typeof onProgress === 'function') {
+      onProgress({ index: processed, total, book: candidate });
+    }
+    let res;
+    try {
+      res = await rawRequest(cfg, 'GET', snapCloud.path, { responseType: 'base64' });
+    } catch (err) {
+      // Нет сети — не помечаем книги ошибкой и не пытаемся качать остальные прямо сейчас.
+      console.warn('Не удалось загрузить сведения облачной книги:', err);
+      failed++;
+      break;
+    }
+    if (res.status === 404) {
+      // Файла на Диске уже нет — при синхронизации книга уберётся или станет локальной.
+      continue;
+    }
+    if (res.status !== 200) {
+      const err = statusError(res.status);
+      if (err.code === 'auth' || err.code === 'forbidden' || err.code === 'rate' || err.code === 'server') {
+        failed++;
+        break;
+      }
+      await markCloudMetaFailed(candidate.id, snapCloud);
+      failed++;
+      continue;
+    }
+    const buffer = base64ToArrayBuffer(res.body);
+    if (!buffer || !buffer.byteLength) {
+      await markCloudMetaFailed(candidate.id, snapCloud);
+      failed++;
+      continue;
+    }
+    let info;
+    try {
+      info = await analyzeBookBuffer(buffer, candidate.fileName || nameFromPath(snapCloud.path) || 'book');
+    } catch {
+      await markCloudMetaFailed(candidate.id, snapCloud);
+      failed++;
+      continue;
+    }
+    if (typeof shouldStop === 'function' && shouldStop()) break;
+    const fresh = await getBook(candidate.id);
+    if (!fresh || !fresh.cloud || fresh.cloud.path !== snapCloud.path) continue;
+    const f = info.fields;
+    const patch = {
+      title: f.title || fresh.title || titleFromFileName(snapCloud.path),
+      authors: Array.isArray(f.authors) ? f.authors : [],
+      series: f.series || '',
+      genres: Array.isArray(f.genres) ? f.genres : [],
+      lang: f.lang || '',
+      annotation: f.annotation || '',
+      coverBlob: f.coverBlob || null,
+      encoding: f.encoding || '',
+      blocks: f.blocks || 0,
+      chars: f.chars || 0,
+      hash: f.hash || fresh.hash || '',
+      cloud: {
+        ...fresh.cloud,
+        metaAt: Date.now(),
+        metaSig: cloudSignature(snapCloud),
+        metaFailedAt: 0,
+        metaFailedKey: '',
+      },
+    };
+    await updateBook(candidate.id, patch);
+    updated++;
+    if (typeof onBookUpdated === 'function') {
+      try { onBookUpdated({ ...fresh, ...patch }); } catch (err) { console.warn('Обновление карточки книги:', err); }
+    }
+  }
+  return { skipped: false, total, updated, failed, remaining: Math.max(0, total - processed) };
 }
 
 /* ---------- Синхронизация ---------- */

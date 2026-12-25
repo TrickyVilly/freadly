@@ -124,6 +124,17 @@ export async function putBookFile(id, data) {
   await txDone(tx);
 }
 
+/** Убирает с устройства только файл книги и обновляет запись (например, «оставить только в облаке»). */
+export async function clearBookFile(id, cloud) {
+  const db = await openDb();
+  const tx = db.transaction(['books', 'files'], 'readwrite');
+  tx.objectStore('files').delete(id);
+  const store = tx.objectStore('books');
+  const cur = await reqPromise(store.get(id));
+  if (cur) store.put({ ...cur, cloud });
+  await txDone(tx);
+}
+
 export async function deleteBook(id) {
   const db = await openDb();
   const tx = db.transaction(['books', 'files', 'states'], 'readwrite');

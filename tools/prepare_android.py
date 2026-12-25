@@ -32,8 +32,8 @@ PAPER = (243, 238, 228)
 PAPER_HEX = "#F3EEE4"
 ICON_BG_HEX = "#B6492A"  # акцентный терракотовый (фон адаптивной иконки)
 APP_NAME = "Freadly"
-VERSION_CODE = 4
-VERSION_NAME = "1.3.0"
+VERSION_CODE = 5
+VERSION_NAME = "1.4.0"
 OKHTTP_VERSION = "3.14.9"
 PLUGIN_SRC = os.path.join(ROOT, "native", "android", "WebDavPlugin.java")
 

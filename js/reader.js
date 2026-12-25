@@ -162,11 +162,15 @@ export async function mountReader(app, bookId, settings) {
   /* ---------- Настройки чтения ---------- */
 
   function applyReaderSettings() {
+    const slide = settings.pageMode === 'slide';
     readerEl.dataset.theme = settings.theme;
+    readerEl.dataset.pageMode = slide ? 'slide' : 'scroll';
+    readerEl.classList.toggle('slide-mode', slide);
     readerEl.style.setProperty('--book-size', settings.fontSize + 'px');
     readerEl.style.setProperty('--book-lh', String(settings.lineHeight));
     readerEl.style.setProperty('--book-font', settings.fontFamily === 'sans' ? 'var(--font-ui)' : 'var(--font-serif)');
     readerEl.style.setProperty('--book-align', settings.justify ? 'justify' : 'left');
+    if (slide) updateSlideVars();
     applyAppearance(settings.theme);
   }
   applyReaderSettings();
@@ -184,23 +188,92 @@ export async function mountReader(app, bookId, settings) {
   let restored = false;
   let destroyed = false;
 
+  // Режим «Сдвиг»: книга разбивается на горизонтальные страницы-колонки.
+  let slideSide = 24;
+  let slidePadTop = 0;
+  let slidePageH = 0;
+  let slideStride = 0;
+  let slidePages = 1;
+
+  function isSlide() {
+    return settings.pageMode === 'slide';
+  }
+
+  function updateSlideVars() {
+    const W = scrollEl.clientWidth || window.innerWidth || 390;
+    const side = Math.max(24, (W - 700) / 2);
+    const col = Math.min(700, W - 48);
+    readerEl.style.setProperty('--slide-side', side + 'px');
+    readerEl.style.setProperty('--slide-col', col + 'px');
+    readerEl.style.setProperty('--slide-gap', (2 * side) + 'px');
+  }
+
+  function slideMaxLeft() {
+    return Math.max(0, scrollEl.scrollWidth - scrollEl.clientWidth);
+  }
+
+  function slideColFromScroll() {
+    if (!isSlide()) return 0;
+    const maxLeft = slideMaxLeft();
+    const maxCol = Math.max(0, (slidePages || 1) - 1);
+    if (maxLeft <= 0) return 0;
+    const left = scrollEl.scrollLeft;
+    if (left >= maxLeft - 1) return maxCol;
+    return Math.max(0, Math.min(maxCol, Math.round(left / (slideStride || 1))));
+  }
+
+  function readingY() {
+    if (!isSlide()) return scrollEl.scrollTop;
+    return slideColFromScroll() * (slidePageH || 1);
+  }
+
+  function pageLeft(col) {
+    const maxLeft = slideMaxLeft();
+    const maxCol = Math.max(0, (slidePages || 1) - 1);
+    const c = Math.max(0, Math.min(maxCol, col));
+    return c >= maxCol ? maxLeft : Math.min(maxLeft, c * (slideStride || 1));
+  }
+
+  function elementTop(el) {
+    const rect = el.getBoundingClientRect();
+    const box = scrollEl.getBoundingClientRect();
+    if (!isSlide()) return rect.top - box.top + scrollEl.scrollTop;
+    const x = rect.left - box.left + scrollEl.scrollLeft - slideSide;
+    const col = Math.max(0, Math.round(x / (slideStride || 1)));
+    const y = rect.top - box.top - slidePadTop + scrollEl.scrollTop;
+    return col * (slidePageH || 1) + y;
+  }
+
   function recomputeLayout() {
+    if (isSlide()) {
+      updateSlideVars();
+      const cs = getComputedStyle(scrollEl);
+      slideSide = parseFloat(cs.paddingLeft) || 24;
+      slidePadTop = parseFloat(cs.paddingTop) || 0;
+      const cbox = content.getBoundingClientRect();
+      const gap = parseFloat(getComputedStyle(content).columnGap) || 0;
+      slidePageH = cbox.height || Math.max(1, scrollEl.clientHeight - slidePadTop - (parseFloat(cs.paddingBottom) || 0));
+      slideStride = cbox.width + gap;
+      if (!slideStride) slideStride = scrollEl.clientWidth || 1;
+      slidePages = Math.max(1, Math.round((scrollEl.scrollWidth + slideSide) / slideStride));
+      if (scrollEl.scrollTop) scrollEl.scrollTop = 0;
+      blockTops = blocks.map((el) => elementTop(el));
+      tocTops = tocEls.map((t) => (t.el ? elementTop(t.el) : Infinity));
+      return;
+    }
     const base = scrollEl.getBoundingClientRect().top;
     const st = scrollEl.scrollTop;
     blockTops = blocks.map((el) => el.getBoundingClientRect().top - base + st);
     tocTops = tocEls.map((t) => (t.el ? t.el.getBoundingClientRect().top - base + st : Infinity));
   }
 
-  function elementTop(el) {
-    return el.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top + scrollEl.scrollTop;
-  }
-
   function threshold() {
-    return Math.min(140, scrollEl.clientHeight * 0.3);
+    const h = isSlide() && slidePageH ? slidePageH : scrollEl.clientHeight;
+    return Math.min(140, h * 0.3);
   }
 
-  function findTopBlock(scrollTop = scrollEl.scrollTop) {
-    const th = scrollTop + threshold();
+  function findTopBlock(pos = readingY()) {
+    const th = pos + threshold();
     let lo = 0, hi = blockTops.length - 1, ans = 0;
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
@@ -209,8 +282,8 @@ export async function mountReader(app, bookId, settings) {
     return ans;
   }
 
-  function findTocIndex(scrollTop) {
-    const th = scrollTop + threshold();
+  function findTocIndex(pos = readingY()) {
+    const th = pos + threshold();
     let lo = 0, hi = tocTops.length - 1, ans = -1;
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
@@ -235,7 +308,7 @@ export async function mountReader(app, bookId, settings) {
   }
 
   function currentChapterTitle() {
-    const ti = findTocIndex(scrollEl.scrollTop);
+    const ti = findTocIndex(readingY());
     if (ti >= 0) return tocEls[ti].title;
     return parsed.toc.length ? 'Начало книги' : (meta.title || '');
   }
@@ -250,16 +323,23 @@ export async function mountReader(app, bookId, settings) {
 
   function updateView() {
     if (destroyed) return;
-    const max = scrollEl.scrollHeight - scrollEl.clientHeight;
-    const p = max > 4 ? Math.max(0, Math.min(1, scrollEl.scrollTop / max)) : 0;
+    const pos = readingY();
+    let p = 0;
+    if (isSlide()) {
+      const max = slideMaxLeft();
+      p = max > 4 ? Math.max(0, Math.min(1, scrollEl.scrollLeft / max)) : 0;
+    } else {
+      const max = scrollEl.scrollHeight - scrollEl.clientHeight;
+      p = max > 4 ? Math.max(0, Math.min(1, scrollEl.scrollTop / max)) : 0;
+    }
     currentPercent = p;
     progressFill.style.transform = `scaleX(${p})`;
     const pct = Math.round(p * 100) + '%';
     if (pctLabel.textContent !== pct) pctLabel.textContent = pct;
 
-    const tb = findTopBlock(scrollEl.scrollTop);
+    const tb = findTopBlock(pos);
     if (tb !== currentBlock) currentBlock = tb;
-    const ti = findTocIndex(scrollEl.scrollTop);
+    const ti = findTocIndex(pos);
     if (ti !== currentTocIndex) {
       currentTocIndex = ti;
       chapterLabel.textContent = ti >= 0 ? tocEls[ti].title : (parsed.toc.length ? 'Начало книги' : (meta.title || ''));
@@ -304,7 +384,7 @@ export async function mountReader(app, bookId, settings) {
 
   function captureAnchor() {
     if (!blocks.length) return null;
-    const st = scrollEl.scrollTop;
+    const st = readingY();
     const idx = findTopBlock(st);
     return { idx, delta: st - (blockTops[idx] ?? 0) };
   }
@@ -312,6 +392,12 @@ export async function mountReader(app, bookId, settings) {
   function restoreAnchor(a) {
     if (!a || !blocks.length) return;
     const idx = Math.max(0, Math.min(blocks.length - 1, a.idx));
+    if (isSlide()) {
+      const ph = slidePageH || 1;
+      const col = Math.max(0, Math.min((slidePages || 1) - 1, Math.floor((blockTops[idx] ?? 0) / ph + 0.001)));
+      scrollEl.scrollLeft = pageLeft(col);
+      return;
+    }
     scrollEl.scrollTop = Math.max(0, (blockTops[idx] ?? 0) + a.delta);
   }
 
@@ -327,7 +413,30 @@ export async function mountReader(app, bookId, settings) {
   /* ---------- Прокрутка ---------- */
 
   let scrollRaf = 0;
+  let snapTimer = 0;
+
+  function snapSlide() {
+    if (!isSlide() || !restored || destroyed) return;
+    const maxLeft = slideMaxLeft();
+    if (maxLeft <= 0) return;
+    const target = pageLeft(slideColFromScroll());
+    if (Math.abs(scrollEl.scrollLeft - target) > 1) {
+      scrollEl.scrollTo({ left: target, behavior: scrollBehavior });
+    }
+  }
+
+  function slideTurn(dir) {
+    if (!isSlide() || !restored || destroyed) return;
+    clearTimeout(snapTimer);
+    const target = Math.max(0, Math.min((slidePages || 1) - 1, slideColFromScroll() + dir));
+    scrollEl.scrollTo({ left: pageLeft(target), behavior: scrollBehavior });
+  }
+
   function onScroll() {
+    if (isSlide()) {
+      clearTimeout(snapTimer);
+      snapTimer = setTimeout(snapSlide, 170);
+    }
     if (scrollRaf) return;
     scrollRaf = requestAnimationFrame(() => {
       scrollRaf = 0;
@@ -374,21 +483,45 @@ export async function mountReader(app, bookId, settings) {
     setTimeout(() => { if (el.isConnected) el.classList.remove('flash'); }, ms);
   }
 
+  /** Переход к виртуальной позиции книги (вертикальной или горизонтальной странице). */
+  function jumpToVirtual(top, { offset = 0, behavior = scrollBehavior } = {}) {
+    if (!isSlide()) {
+      scrollEl.scrollTo({ top: Math.max(0, top - offset), behavior });
+      return;
+    }
+    const ph = slidePageH || 1;
+    const col = Math.max(0, Math.min((slidePages || 1) - 1, Math.floor(Math.max(0, top) / ph + 0.001)));
+    scrollEl.scrollTo({ left: pageLeft(col), behavior });
+  }
+
   function jumpToId(id, { offset = 82, flash = false } = {}) {
     const el = id ? document.getElementById(id) : null;
     if (!el || !content.contains(el)) return;
     recomputeLayout();
-    scrollEl.scrollTo({ top: Math.max(0, elementTop(el) - offset), behavior: scrollBehavior });
+    jumpToVirtual(elementTop(el), { offset });
     if (flash) flashEl(el);
   }
 
   function jumpToBookmark(bm) {
-    if (!blocks.length) return;
-    const idx = Math.max(0, Math.min(blocks.length - 1, bm.block || 0));
-    const el = blocks[idx];
+    if (!bm) return;
     recomputeLayout();
-    scrollEl.scrollTo({ top: Math.max(0, elementTop(el) - 86), behavior: scrollBehavior });
-    flashEl(el);
+    const hasBlocks = blocks.length > 0;
+    const idx = hasBlocks ? Math.max(0, Math.min(blocks.length - 1, bm.block || 0)) : -1;
+    // В режиме «Сдвиг» закладка хранит процент — возвращаемся на ту же страницу,
+    // даже если абзац начинался на предыдущей.
+    if (isSlide() && Number.isFinite(bm.percent) && bm.percent >= 0) {
+      const max = slideMaxLeft();
+      if (max > 0) {
+        const maxCol = Math.max(0, (slidePages || 1) - 1);
+        const col = Math.max(0, Math.min(maxCol, Math.round(bm.percent * max / (slideStride || 1))));
+        scrollEl.scrollTo({ left: pageLeft(col), behavior: scrollBehavior });
+        if (idx >= 0) flashEl(blocks[idx]);
+        return;
+      }
+    }
+    if (!hasBlocks) return;
+    jumpToVirtual(elementTop(blocks[idx]), { offset: 86 });
+    flashEl(blocks[idx]);
   }
 
   function jumpToMark(markSelector, item) {
@@ -396,16 +529,13 @@ export async function mountReader(app, bookId, settings) {
     const marks = Array.from(content.querySelectorAll(markSelector));
     recomputeLayout();
     if (marks.length) {
-      scrollEl.scrollTo({
-        top: Math.max(0, elementTop(marks[0]) - Math.max(90, scrollEl.clientHeight * 0.34)),
-        behavior: scrollBehavior,
-      });
+      jumpToVirtual(elementTop(marks[0]), { offset: Math.max(90, scrollEl.clientHeight * 0.34) });
       marks.forEach((m) => flashEl(m, 1800));
       return;
     }
     const el = blocks[Math.max(0, Math.min(blocks.length - 1, item.start.b))];
     if (el) {
-      scrollEl.scrollTo({ top: Math.max(0, elementTop(el) - 86), behavior: scrollBehavior });
+      jumpToVirtual(elementTop(el), { offset: 86 });
       flashEl(el);
     }
   }
@@ -530,7 +660,7 @@ export async function mountReader(app, bookId, settings) {
       body.append(emptyState('toc', 'Оглавления нет', 'В этой книге не нашлось заголовков глав — читайте её подряд.'));
       return;
     }
-    const cur = findTocIndex(scrollEl.scrollTop);
+    const cur = findTocIndex(readingY());
     const ul = document.createElement('ul');
     ul.className = 'toc-list';
     parsed.toc.forEach((entry, i) => {
@@ -1101,6 +1231,13 @@ export async function mountReader(app, bookId, settings) {
         </div>
       </div>
       <div class="set-group">
+        <p class="set-label">Смена страницы</p>
+        <div class="seg" role="group" aria-label="Смена страницы">
+          <button type="button" data-page-mode="scroll">Прокрутка</button>
+          <button type="button" data-page-mode="slide">Сдвиг</button>
+        </div>
+      </div>
+      <div class="set-group">
         <button type="button" class="switch-row" id="justifyToggle" role="switch" aria-checked="false">
           <span>Выравнивание по ширине<small>Ровный правый край строк, как в печатной книге</small></span>
           <span class="switch" aria-hidden="true"></span>
@@ -1123,6 +1260,11 @@ export async function mountReader(app, bookId, settings) {
       });
       body.querySelectorAll('[data-lh]').forEach((b) => {
         const on = Math.abs(Number(b.dataset.lh) - settings.lineHeight) < 0.02;
+        b.classList.toggle('is-active', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+      body.querySelectorAll('[data-page-mode]').forEach((b) => {
+        const on = b.dataset.pageMode === (settings.pageMode || 'scroll');
         b.classList.toggle('is-active', on);
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
       });
@@ -1171,6 +1313,14 @@ export async function mountReader(app, bookId, settings) {
         if (next !== settings.fontSize) applyChange(() => { settings.fontSize = next; });
         return;
       }
+      const pageBtn = e.target.closest('[data-page-mode]');
+      if (pageBtn) {
+        const mode = pageBtn.dataset.pageMode;
+        if ((mode === 'scroll' || mode === 'slide') && mode !== settings.pageMode) {
+          applyChange(() => { settings.pageMode = mode; });
+        }
+        return;
+      }
       if (e.target.closest('#justifyToggle')) {
         applyChange(() => { settings.justify = !settings.justify; });
       }
@@ -1179,7 +1329,14 @@ export async function mountReader(app, bookId, settings) {
     syncControls();
     settingsSheetHandle = openSheet({
       title: 'Настройки чтения', theme: settings.theme, body, labelledBy: 'sheetTitleSettings',
-      onClose: () => { settingsSheetHandle = null; },
+      onClose: () => {
+        settingsSheetHandle = null;
+        if (destroyed) return;
+        // После закрытия настроек возвращаем фокус в текст, чтобы стрелки и пробел снова листали книгу.
+        setTimeout(() => {
+          if (!destroyed && !hasOverlay() && scrollEl.isConnected) scrollEl.focus({ preventScroll: true });
+        }, 360);
+      },
     });
   }
 
@@ -1241,12 +1398,52 @@ export async function mountReader(app, bookId, settings) {
     setChrome(!chromeOn);
   });
 
+  let wheelAcc = 0;
+  let wheelAt = 0;
+  function onWheel(e) {
+    if (!isSlide() || hasOverlay() || e.ctrlKey) return;
+    // Горизонтальную прокрутку (трекпад, Shift+колесо) обрабатывает сам контейнер.
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || !e.deltaY) return;
+    e.preventDefault();
+    const now = Date.now();
+    if (now - wheelAt > 220) wheelAcc = 0;
+    wheelAt = now;
+    wheelAcc += e.deltaY;
+    if (Math.abs(wheelAcc) >= 30) {
+      const dir = wheelAcc > 0 ? 1 : -1;
+      wheelAcc = 0;
+      slideTurn(dir);
+    }
+  }
+
   scrollEl.addEventListener('scroll', onScroll, { passive: true });
+  scrollEl.addEventListener('wheel', onWheel, { passive: false });
   window.addEventListener('resize', onResize);
   document.addEventListener('selectionchange', onSelectionChange);
 
   function onKeyDown(e) {
-    if (e.defaultPrevented || e.key !== 'Escape') return;
+    if (e.defaultPrevented) return;
+    if (isSlide() && !hasOverlay() && !toolbarVisible) {
+      const target = e.target;
+      const field = target && target.closest && target.closest('input, textarea, select, [contenteditable="true"]');
+      // Поля ввода не трогаем. Пробел на кнопке/ссылке оставляем для их активации,
+      // а стрелки и PageUp/PageDown листают страницы, даже если фокус остался на кнопке.
+      const activates = e.key === ' '
+        && target && target.closest && target.closest('button, a[href], [role="button"], [role="switch"]');
+      if (!field && !activates) {
+        if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
+          e.preventDefault();
+          slideTurn(1);
+          return;
+        }
+        if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+          e.preventDefault();
+          slideTurn(-1);
+          return;
+        }
+      }
+    }
+    if (e.key !== 'Escape') return;
     if (hasOverlay()) return; // листы и диалоги обрабатываются в ui.js
     if (toolbarVisible) { hideSelectionToolbar(); clearNativeSelection(); return; }
     if (!chromeOn) { setChrome(true); return; }
@@ -1283,8 +1480,17 @@ export async function mountReader(app, bookId, settings) {
 
   recomputeLayout();
   if (state.percent > 0) {
-    const max = scrollEl.scrollHeight - scrollEl.clientHeight;
-    if (max > 0) scrollEl.scrollTop = state.percent * max;
+    if (isSlide()) {
+      const max = slideMaxLeft();
+      if (max > 0) {
+        const maxCol = Math.max(0, (slidePages || 1) - 1);
+        const col = Math.max(0, Math.min(maxCol, Math.round(state.percent * max / (slideStride || 1))));
+        scrollEl.scrollLeft = pageLeft(col);
+      }
+    } else {
+      const max = scrollEl.scrollHeight - scrollEl.clientHeight;
+      if (max > 0) scrollEl.scrollTop = state.percent * max;
+    }
   }
   restored = true;
   updateView();
@@ -1298,11 +1504,13 @@ export async function mountReader(app, bookId, settings) {
     destroyed = true;
     clearTimeout(saveTimer);
     clearTimeout(selTimer);
+    clearTimeout(snapTimer);
     if (scrollRaf) cancelAnimationFrame(scrollRaf);
     closeAllOverlays('route');
     document.removeEventListener('selectionchange', onSelectionChange);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('resize', onResize);
+    scrollEl.removeEventListener('wheel', onWheel);
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('pagehide', onPageHide);
     if (ro) ro.disconnect();

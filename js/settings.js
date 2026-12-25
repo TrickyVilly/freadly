@@ -8,6 +8,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   fontFamily: 'serif', // serif | sans
   lineHeight: 1.65,    // 1.4 | 1.65 | 1.9
   justify: true,
+  pageMode: 'scroll',  // scroll — прокрутка, slide — сдвиг страниц свайпом влево
 });
 
 export const FONT_SIZE_MIN = 14;
@@ -15,6 +16,7 @@ export const FONT_SIZE_MAX = 32;
 
 const THEMES = ['light', 'sepia', 'dark', 'night'];
 const FAMILIES = ['serif', 'sans'];
+const PAGE_MODES = ['scroll', 'slide'];
 
 export function loadSettings() {
   const s = { ...DEFAULT_SETTINGS };
@@ -26,6 +28,7 @@ export function loadSettings() {
       if (FAMILIES.includes(raw.fontFamily)) s.fontFamily = raw.fontFamily;
       if (Number.isFinite(raw.lineHeight)) s.lineHeight = Math.min(2.1, Math.max(1.25, raw.lineHeight));
       if (typeof raw.justify === 'boolean') s.justify = raw.justify;
+      if (PAGE_MODES.includes(raw.pageMode)) s.pageMode = raw.pageMode;
     }
   } catch { /* повреждённые настройки — берём значения по умолчанию */ }
   return s;

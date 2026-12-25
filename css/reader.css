@@ -41,6 +41,24 @@
 @media (max-width: 360px) { .book { padding-left: 18px; padding-right: 18px; } }
 @media (min-width: 700px) { .book { padding-left: 40px; padding-right: 40px; } }
 
+/* ---------- Режим «Сдвиг»: горизонтальные страницы ---------- */
+.reader.slide-mode .reader-scroll {
+  overflow-x: auto; overflow-y: hidden;
+  padding: calc(var(--safe-top) + 76px) var(--slide-side, 24px) calc(var(--safe-bottom) + 122px);
+  scrollbar-width: none; -ms-overflow-style: none;
+  overscroll-behavior: contain;
+}
+.reader.slide-mode .reader-scroll::-webkit-scrollbar { display: none; width: 0; height: 0; }
+.reader.slide-mode .book {
+  width: 100%; max-width: none; height: 100%; margin: 0; padding: 0;
+  column-width: var(--slide-col, min(700px, calc(100vw - 48px)));
+  column-gap: var(--slide-gap, 48px);
+  column-fill: auto;
+}
+.reader.slide-mode .fb2-figure img {
+  max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 250px);
+}
+
 /* ---------- Типографика FB2 ---------- */
 .book p { margin: 0; }
 .fb2-body + .fb2-body { margin-top: 2.2em; padding-top: 1.5em; border-top: 1px solid var(--line); }
