@@ -43,7 +43,7 @@
 
 /* ---------- Режим «Сдвиг»: горизонтальные страницы ---------- */
 .reader.slide-mode .reader-scroll {
-  overflow-x: auto; overflow-y: hidden;
+  overflow-x: hidden; overflow-y: hidden;
   padding: calc(var(--safe-top) + 18px) var(--slide-side, 24px) calc(var(--safe-bottom) + 22px);
   scrollbar-width: none; -ms-overflow-style: none;
   overscroll-behavior: contain;

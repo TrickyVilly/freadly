@@ -1,6 +1,6 @@
 {
   "name": "stranica",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "private": true,
   "description": "Freadly — читалка FB2 и EPUB: PWA и Android-приложение на Capacitor",
   "scripts": {

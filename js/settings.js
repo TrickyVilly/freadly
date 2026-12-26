@@ -8,7 +8,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   fontFamily: 'serif', // serif | sans
   lineHeight: 1.65,    // 1.4 | 1.65 | 1.9
   justify: true,
-  pageMode: 'scroll',  // scroll — прокрутка, slide — сдвиг страниц свайпом влево
+  pageMode: 'scroll',  // scroll — прокрутка, slide — сдвиг страниц касанием по краям
 });
 
 export const FONT_SIZE_MIN = 14;

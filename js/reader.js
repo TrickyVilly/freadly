@@ -1460,51 +1460,12 @@ export async function mountReader(app, bookId, settings) {
   window.addEventListener('pointerup', onSlidePointerUp, { passive: true });
   window.addEventListener('pointercancel', onSlidePointerCancel, { passive: true });
 
-  let wheelAcc = 0;
-  let wheelAt = 0;
-  function onWheel(e) {
-    if (!isSlide() || hasOverlay() || e.ctrlKey) return;
-    // Горизонтальную прокрутку (трекпад, Shift+колесо) обрабатывает сам контейнер.
-    if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || !e.deltaY) return;
-    e.preventDefault();
-    const now = Date.now();
-    if (now - wheelAt > 220) wheelAcc = 0;
-    wheelAt = now;
-    wheelAcc += e.deltaY;
-    if (Math.abs(wheelAcc) >= 30) {
-      const dir = wheelAcc > 0 ? 1 : -1;
-      wheelAcc = 0;
-      slideTurn(dir);
-    }
-  }
-
   scrollEl.addEventListener('scroll', onScroll, { passive: true });
-  scrollEl.addEventListener('wheel', onWheel, { passive: false });
   window.addEventListener('resize', onResize);
   document.addEventListener('selectionchange', onSelectionChange);
 
   function onKeyDown(e) {
     if (e.defaultPrevented) return;
-    if (isSlide() && !hasOverlay() && !toolbarVisible) {
-      const target = e.target;
-      const field = target && target.closest && target.closest('input, textarea, select, [contenteditable="true"]');
-      // Поля ввода не трогаем. Пробел на кнопке/ссылке оставляем для их активации,
-      // а стрелки и PageUp/PageDown листают страницы, даже если фокус остался на кнопке.
-      const activates = e.key === ' '
-        && target && target.closest && target.closest('button, a[href], [role="button"], [role="switch"]');
-      if (!field && !activates) {
-        if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
-          e.preventDefault();
-          slideTurn(1);
-          return;
-        }
-        if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
-          e.preventDefault();
-          slideTurn(-1);
-          return;
-        }
-      }
-    }
     if (e.key !== 'Escape') return;
     if (hasOverlay()) return; // листы и диалоги обрабатываются в ui.js
     if (toolbarVisible) { hideSelectionToolbar(); clearNativeSelection(); return; }
@@ -1572,7 +1533,6 @@ export async function mountReader(app, bookId, settings) {
     document.removeEventListener('selectionchange', onSelectionChange);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('resize', onResize);
-    scrollEl.removeEventListener('wheel', onWheel);
     scrollEl.removeEventListener('pointerdown', onSlidePointerDown);
     window.removeEventListener('pointerup', onSlidePointerUp);
     window.removeEventListener('pointercancel', onSlidePointerCancel);
